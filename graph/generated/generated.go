@@ -166,6 +166,7 @@ type ComplexityRoot struct {
 		CreateGroup        func(childComplexity int) int
 		CreateInvite       func(childComplexity int, email *string) int
 		CreateLinkCode     func(childComplexity int) int
+		DeleteAccount      func(childComplexity int) int
 		DeleteGroup        func(childComplexity int, group string) int
 		DeleteTalkBuffer   func(childComplexity int, id string) int
 		EnrollDevice       func(childComplexity int, input model.EnrollDeviceInput) int
@@ -302,6 +303,7 @@ type MutationResolver interface {
 	EnrollDevice(ctx context.Context, input model.EnrollDeviceInput) (model.EnrollDeviceResult, error)
 	CreateLinkCode(ctx context.Context) (*model.LinkCode, error)
 	RenewCertificate(ctx context.Context, csr string, keyProtection model.KeyProtection) (model.EnrollDeviceResult, error)
+	DeleteAccount(ctx context.Context) (bool, error)
 	CreateGroup(ctx context.Context) (*model.Group, error)
 	InviteToGroup(ctx context.Context, group string, user string) (*model.Group, error)
 	AcceptGroupInvite(ctx context.Context, group string) (*model.Group, error)
@@ -869,6 +871,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.CreateLinkCode(childComplexity), true
+	case "Mutation.deleteAccount":
+		if e.ComplexityRoot.Mutation.DeleteAccount == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Mutation.DeleteAccount(childComplexity), true
 	case "Mutation.deleteGroup":
 		if e.ComplexityRoot.Mutation.DeleteGroup == nil {
 			break
@@ -2202,6 +2210,13 @@ type Mutation {
   same certificate.
   """
   renewCertificate(csr: String!, keyProtection: KeyProtection!): EnrollDeviceResult!
+  """
+  Deletes the caller's own account (docs/authentication.md, "Deleting an account"), as ptt-server user remove does:
+  the user, all their devices (revoked, their sockets closed), keys, queued envelopes, pairs, blocks, group places,
+  pending invites, and every encrypted blob they made (clips, voice messages, shared files, their streams in saved
+  calls). The phone wipes itself after. NOT_ENROLLED for a certificate made outside enrollment.
+  """
+  deleteAccount: Boolean!
 }
 
 input EnrollDeviceInput {
@@ -5275,6 +5290,29 @@ func (ec *executionContext) fieldContext_Mutation_renewCertificate(ctx context.C
 		return fc, err
 	}
 	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_deleteAccount(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_deleteAccount(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Mutation().DeleteAccount(ctx)
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_deleteAccount(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("Mutation", field, true, true, errors.New("field of type Boolean does not have child fields"))
 }
 
 func (ec *executionContext) _Mutation_createGroup(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
@@ -10746,6 +10784,13 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 		case "renewCertificate":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_renewCertificate(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "deleteAccount":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_deleteAccount(ctx, field)
 			})
 			if out.Values[i] == graphql.Null {
 				out.Invalids++

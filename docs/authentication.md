@@ -64,7 +64,14 @@ Removed user hen and revoked 1 of its devices
   the same.
 - `users.json` also keeps each user's public identity key (`identity_key`), set by the first device's
   `uploadPrekeys` ([messaging.md](messaging.md)). `user remove` drops it with the user, and the user's pairs, blocks,
-  prekeys and queued envelopes go too.
+  prekeys and queued envelopes go too, and every encrypted blob they made (`blobs.Store.ForgetUser`, 2026-11-30, hen:
+  deleting an account must really delete its data): their clips, voice messages and shared files, their own streams
+  in saved calls and kept pushes (by the LiveKit identity), and their place among a kept push's listeners. Files a
+  contact sent them stay the contact's. The revoked certificates' serials stay in `devices.revoked.json`, so the
+  certificates stay refused.
+- **Deleting an account** (Google Play asks for it in the app): `deleteAccount` from any enrolled device of the user
+  does exactly what `user remove` does (`server.deleteUser`), then the phone wipes itself. NOT_ENROLLED for a
+  certificate made outside enrollment.
 - `presence_hidden` is set when the user hides their presence from contacts (`setPresenceVisible`;
   [messaging.md](messaging.md), "Presence").
 

@@ -83,6 +83,22 @@ func (r *mutationResolver) RenewCertificate(ctx context.Context, csr string, key
 	return r.enrolledDevice(enrolled), nil
 }
 
+// DeleteAccount is the resolver for the deleteAccount field.
+func (r *mutationResolver) DeleteAccount(ctx context.Context) (bool, error) {
+	user := auth.FromContext(ctx)
+	if user == nil || r.device(ctx).DeviceNumber == 0 {
+		return false, coded(CodeNotEnrolled, "only an enrolled device can delete its account")
+	}
+	if r.DeleteUser == nil {
+		return false, fmt.Errorf("deleting accounts isn't available")
+	}
+	if err := r.DeleteUser(user.Name); err != nil {
+		log.Printf("Deleting the account of %s failed: %v", user.Name, err)
+		return false, fmt.Errorf("deleting the account failed")
+	}
+	return true, nil
+}
+
 // EnrollmentPreview is the resolver for the enrollmentPreview field.
 func (r *queryResolver) EnrollmentPreview(ctx context.Context, code string) (model.EnrollmentPreviewResult, error) {
 	preview, rejection := r.Enrollment.Preview(auth.ClientIPFromContext(ctx), code)

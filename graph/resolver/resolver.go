@@ -42,6 +42,8 @@ type Resolver struct {
 	Version string
 	// Who this server is and where, for serverInfo.discovery; nil when unknown.
 	Discovery func() *model.ServerDiscovery
+	// Removes a user and everything the server keeps of them (deleteAccount; the same as ptt-server user remove).
+	DeleteUser func(name string) error
 }
 
 // APIVersion is serverInfo.api: raised when a change needs newer apps.

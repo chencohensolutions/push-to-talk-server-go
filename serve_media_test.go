@@ -292,3 +292,40 @@ func TestABlobIsSharedToAnotherConversationOnce(t *testing.T) {
 		t.Fatal("the blob outlived its last conversation")
 	}
 }
+
+// A user deleting their own account from the app (deleteAccount, 2026-11-30, hen) is removed as `user remove` does,
+// and the encrypted files they made go with them; a file a contact sent them stays the contact's.
+func TestDeleteAccountDeletesTheUsersBlobs(t *testing.T) {
+	env := newTestEnv(t)
+	hen, dana, _ := pairedForMedia(t, env)
+	put := func(p *phone, peer string) string {
+		id := burstID()
+		body := []byte("sealed bytes")
+		resp, _ := env.blobRequest(t, p, http.MethodPut, id+"?peer="+peer+"&keep=media",
+			map[string]string{relay.HeaderTotal: strconv.Itoa(len(body))}, body)
+		if resp.StatusCode != 200 {
+			t.Fatalf("upload: %d", resp.StatusCode)
+		}
+		return id
+	}
+	hens, danas := put(hen, "dana"), put(dana, "hen")
+
+	if r := env.graphql(t, hen.client, `mutation { deleteAccount }`, nil); string(r.Data["deleteAccount"]) != "true" {
+		t.Fatalf("deleteAccount: %s %+v", r.Data["deleteAccount"], r.Errors)
+	}
+	if env.users.Find("hen") != nil {
+		t.Fatal("hen is still a user")
+	}
+	if _, ok := env.relay.Blobs.Get(hens); ok {
+		t.Fatal("hen's file is still on the server")
+	}
+	if _, ok := env.relay.Blobs.Get(danas); !ok {
+		t.Fatal("dana's file to hen should stay dana's")
+	}
+	if env.book.Paired("hen", "dana") {
+		t.Fatal("the deleted user is still paired")
+	}
+	if r := env.graphql(t, hen.client, `{ me { user } }`, nil); len(r.Errors) == 0 && r.Data != nil && string(r.Data["me"]) != "null" {
+		t.Fatalf("the deleted account's certificate still works: %s", r.Data["me"])
+	}
+}

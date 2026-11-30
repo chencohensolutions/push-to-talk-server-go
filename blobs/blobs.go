@@ -496,6 +496,47 @@ func (s *Store) Unshare(id string, c Conversation) bool {
 	return true
 }
 
+// ForgetUser deletes what a removed user left on the server (2026-11-30, hen: deleting an account must really delete
+// its encrypted data): every clip, voice message and shared file they made, their own streams in saved calls and in
+// kept pushes (a Track or TalkBuffer whose LiveKit identity is "user.device"), and their place among a kept push's
+// listeners (the push goes once nobody is left to hear it). Answers how many blobs were deleted. Others' files sent
+// to them stay: they are the sender's, who can delete them.
+func (s *Store) ForgetUser(user string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for id, m := range s.metas {
+		own := m.Owner == user
+		if (m.Kind == Track || m.Kind == TalkBuffer) && m.Track != nil {
+			own = identityUser(m.Track.Identity) == user
+		}
+		if own {
+			s.remove(id)
+			n++
+			continue
+		}
+		if m.Kind == TalkBuffer && slices.Contains(m.Readers, user) {
+			m.Readers = slices.DeleteFunc(m.Readers, func(r string) bool { return r == user })
+			m.Read = slices.DeleteFunc(m.Read, func(r string) bool { return r == user })
+			if len(m.Readers) == 0 {
+				s.remove(id)
+				n++
+				continue
+			}
+			s.saveMeta(m)
+		}
+	}
+	return n
+}
+
+// identityUser is the user of a LiveKit identity "user.device" (user names may hold dots: the last one splits).
+func identityUser(identity string) string {
+	if i := strings.LastIndex(identity, "."); i > 0 {
+		return identity[:i]
+	}
+	return identity
+}
+
 func (s *Store) remove(id string) {
 	delete(s.metas, id)
 	s.notify(id)

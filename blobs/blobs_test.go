@@ -92,3 +92,44 @@ func TestExpireOrphansDeletesDataWithoutMeta(t *testing.T) {
 		}
 	}
 }
+
+// ForgetUser deletes a removed user's own blobs and streams, and takes them off a kept push's listeners.
+func TestForgetUserDeletesTheirBlobsOnly(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	s, err := Open(t.TempDir(), func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		hensFile   = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		danasFile  = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		hensTrack  = "cccccccccccccccccccccccccccccccc"
+		danasTrack = "dddddddddddddddddddddddddddddddd"
+		buffer     = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+		onlyHen    = "ffffffffffffffffffffffffffffffff"
+	)
+	mustCreate(t, s, Meta{ID: hensFile, Kind: Clip, Owner: "hen", Peer: "dana"})
+	mustCreate(t, s, Meta{ID: danasFile, Kind: Clip, Owner: "dana", Peer: "hen"})
+	// A call dana saved: the tracks' owner is the recorder's, the identity says whose stream.
+	mustCreate(t, s, Meta{ID: hensTrack, Kind: Track, Owner: "dana", Track: &TrackInfo{Call: "c", Identity: "hen.1"}})
+	mustCreate(t, s, Meta{ID: danasTrack, Kind: Track, Owner: "dana", Track: &TrackInfo{Call: "c", Identity: "dana.2"}})
+	mustCreate(t, s, Meta{ID: buffer, Kind: TalkBuffer, Owner: "dana", Readers: []string{"hen", "eli"}, Track: &TrackInfo{Identity: "dana.1"}})
+	mustCreate(t, s, Meta{ID: onlyHen, Kind: TalkBuffer, Owner: "dana", Readers: []string{"hen"}, Track: &TrackInfo{Identity: "dana.1"}})
+
+	if n := s.ForgetUser("hen"); n != 3 {
+		t.Fatalf("ForgetUser deleted %d, want 3", n)
+	}
+	for _, id := range []string{hensFile, hensTrack, onlyHen} {
+		if _, ok := s.Get(id); ok {
+			t.Errorf("%s should be gone", id)
+		}
+	}
+	for _, id := range []string{danasFile, danasTrack} {
+		if _, ok := s.Get(id); !ok {
+			t.Errorf("%s should stay", id)
+		}
+	}
+	if m, ok := s.Get(buffer); !ok || len(m.Readers) != 1 || m.Readers[0] != "eli" {
+		t.Fatalf("the kept push's listeners: %+v", m.Readers)
+	}
+}
