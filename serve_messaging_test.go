@@ -212,6 +212,8 @@ func kindOf(f *pb.Frame) string {
 		return "talk_state"
 	case *pb.Frame_ClipSegment:
 		return "clip_segment"
+	case *pb.Frame_BufferedTalk:
+		return "buffered_talk"
 	}
 	return "other"
 }

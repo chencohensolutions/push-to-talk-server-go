@@ -1,0 +1,58 @@
+package main
+
+import (
+	"testing"
+	"time"
+
+	"github.com/chencohensolutions/push-to-talk-server-go/blobs"
+	"github.com/chencohensolutions/push-to-talk-server-go/recorder"
+	"github.com/chencohensolutions/push-to-talk-server-go/store"
+)
+
+// A push kept while its reader's phone was away (2026-11-30: testbot2's app was stopped, the BufferedTalk frame went
+// nowhere and the push never showed): the phone is told when it connects, until it has read the push to its end.
+func TestAKeptPushIsToldWhenTheReaderConnects(t *testing.T) {
+	env := newTestEnv(t)
+	env.addUsers(t, "hen", "dana")
+	hen, dana := env.phone(t, "hen"), env.phone(t, "dana")
+	env.uploadKeys(t, hen, ecKey())
+	env.uploadKeys(t, dana, ecKey())
+	henSocket := env.socket(t, hen)
+	env.pair(t, dana, []store.Device{dev(dana)}, hen, henSocket)
+	danaSocket := env.socket(t, dana)
+	env.closeSocket(t, danaSocket, dana)
+
+	started := time.Now().Add(-time.Minute).UTC()
+	kept := func(id string, read []string) {
+		if err := env.relay.Blobs.Create(blobs.Meta{ID: id, Kind: blobs.TalkBuffer, Owner: "hen", Peer: "dana",
+			Readers: []string{"dana"}, Read: read, Track: &blobs.TrackInfo{Call: "room", Identity: "hen.1",
+				Media: "audio", Codec: "audio/opus", Started: started, Recording: started}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unread, read := burstID(), burstID()
+	kept(unread, nil)
+	kept(read, []string{"dana"})
+	// Told while away: no socket, no push service here, nothing reaches dana now.
+	env.relay.TellBuffered(recorder.Buffered{Blob: unread, Conv: recorder.Conversation{Owner: "hen", Peer: "dana"},
+		Talker: "hen.1", Media: "audio", Codec: "audio/opus", Started: started, Readers: []string{"dana"}})
+
+	again := env.socket(t, dana)
+	b := again.next(t, "buffered_talk").GetBufferedTalk()
+	if b.BlobId != unread || b.Peer != "hen" || b.Talker != "hen.1" || b.Media != "audio" || b.StartedAt != started.UnixMilli() {
+		t.Fatalf("the kept push told on connecting: %v", b)
+	}
+	// Read to its end already: not told again.
+	for _, f := range again.backlog {
+		if f.GetBufferedTalk() != nil {
+			t.Fatalf("a push read to its end told again: %v", f)
+		}
+	}
+	select {
+	case f := <-again.frames:
+		if f.GetBufferedTalk() != nil {
+			t.Fatalf("a push read to its end told again: %v", f)
+		}
+	case <-time.After(300 * time.Millisecond):
+	}
+}
