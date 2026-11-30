@@ -30,6 +30,33 @@ extend type Mutation {
   callToken(call: ID!, peer: String, group: ID): TalkToken!
 }
 
+extend type Query {
+  """
+  The files the caller made that the server keeps (voice messages, attachments, shared pictures' previews and
+  originals), uploaded whole, the biggest first: the phone's Settings › Storage › On the server (2026-11-30, hen).
+  Still encrypted end to end; the phone knows from its own messages what each one is. Its maker deletes one with
+  DELETE /blob/<id>.
+  """
+  myFiles: [StoredFile!]!
+}
+
+"A file the caller made, as the server keeps it."
+type StoredFile {
+  id: ID!
+  "Its size in bytes."
+  size: Int!
+  createdAt: Time!
+  "When someone last opened it (noted at most hourly), if anyone did."
+  readAt: Time
+  "The conversations it can be read in: the other user of a one-to-one conversation, or a group's id."
+  peers: [String!]!
+  groups: [ID!]!
+  "A shared original (?keep=media)."
+  media: Boolean!
+  "The only copy: the maker's phone keeps none, so the server never deletes it to make room (?only=true)."
+  only: Boolean!
+}
+
 extend type ServerInfo {
   "The server has the live talk path (LiveKit): talkToken works."
   liveTalk: Boolean!

@@ -377,6 +377,23 @@ type SignedPrekeyInput struct {
 	Signature string `json:"signature"`
 }
 
+// A file the caller made, as the server keeps it.
+type StoredFile struct {
+	ID string `json:"id"`
+	// Its size in bytes.
+	Size      int       `json:"size"`
+	CreatedAt time.Time `json:"createdAt"`
+	// When someone last opened it (noted at most hourly), if anyone did.
+	ReadAt *time.Time `json:"readAt,omitempty"`
+	// The conversations it can be read in: the other user of a one-to-one conversation, or a group's id.
+	Peers  []string `json:"peers"`
+	Groups []string `json:"groups"`
+	// A shared original (?keep=media).
+	Media bool `json:"media"`
+	// The only copy: the maker's phone keeps none, so the server never deletes it to make room (?only=true).
+	Only bool `json:"only"`
+}
+
 type TalkToken struct {
 	// LiveKit's access token.
 	Token    string `json:"token"`

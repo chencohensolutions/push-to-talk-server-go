@@ -154,6 +154,33 @@ func (r *mutationResolver) LogCallEvent(ctx context.Context, call string, peer *
 	return true, nil
 }
 
+// MyFiles is the resolver for the myFiles field.
+func (r *queryResolver) MyFiles(ctx context.Context) ([]*model.StoredFile, error) {
+	d, err := r.caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	files := r.Relay.Blobs.FilesOf(d.User)
+	out := make([]*model.StoredFile, 0, len(files))
+	for _, m := range files {
+		f := &model.StoredFile{ID: m.ID, Size: int(m.Size), CreatedAt: m.Created, Media: m.Keep == blobs.KeepMedia,
+			Only: m.Only, Peers: []string{}, Groups: []string{}}
+		if !m.ReadAt.IsZero() {
+			at := m.ReadAt
+			f.ReadAt = &at
+		}
+		for _, c := range m.Conversations() {
+			if c.Group != "" {
+				f.Groups = append(f.Groups, c.Group)
+			} else {
+				f.Peers = append(f.Peers, c.Peer)
+			}
+		}
+		out = append(out, f)
+	}
+	return out, nil
+}
+
 // CallRecording is the resolver for the callRecording field.
 func (r *queryResolver) CallRecording(ctx context.Context, call string, peer *string, group *string) (*model.CallRecording, error) {
 	_, conv, err := r.callConversation(ctx, call, peer, group)
