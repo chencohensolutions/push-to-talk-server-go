@@ -425,8 +425,13 @@ deletes it that long after it was uploaded), so whoever asks again, or the rest 
 sender's phone. Everything in the blobs folder may take `media_total_gb` (default 1024, -1 no bound; hen: "limit the
 whole server cache data to 1tb"): a new file that wouldn't fit deletes the files fetched longest ago first (hen:
 "media will get deleted by the oldest fetch request"; each file's last GET is noted at most hourly, `read_at`; never
-fetched: when it was made), never a saved call's tracks or a talk buffer, nor a file being uploaded (507 if that
-isn't enough), and the sweep keeps to it. A file whose upload stopped unfinished is deleted 48 hours after
+fetched: when it was made), never a saved call's tracks or a talk buffer, nor a file being uploaded, nor an only
+copy (507 if that isn't enough), and the sweep keeps to it. **The only copy** (2026-11-30, hen: media kept on the
+server, managed from the phone): a file uploaded with `?only=true` (on any PUT of its maker's) is one its maker's
+phone keeps no copy of (an item shared into Talk that Talk can't read again later, uploaded at once and its
+temporary copy deleted); neither making room nor `media_days` deletes it, only its maker. **`myFiles`** lists the
+caller's own complete files, the biggest first (id, size, when made and last opened, its conversations, `media`,
+`only`), for the phone's Settings › Storage › On the server; the phone deletes one with DELETE. A file whose upload stopped unfinished is deleted 48 hours after
 its last byte. A data file with no meta beside it (a delete that removed only the meta, as Windows refuses to
 remove a file a reader still has open) is deleted by the sweep once it is an hour old (`ExpireOrphans`). `/blob/<id>`, over mTLS, enrolled
 devices only:
@@ -439,7 +444,7 @@ devices only:
 - **HEAD**: the same headers, so a broken upload can go on.
 - **PUT** a file (a voice message, an attachment, a shared preview or original, up to `max_blob_mb`, default 20 GB)
   for `?peer=<user>` or `?group=<id>` (the same rule as talking there; 403 otherwise), `&keep=media` for shared
-  media (kept as above). The first PUT gives `Blob-Total`; each PUT's `Blob-Offset` says where its bytes go and must be the size
+  media (kept as above), `&only=true` for the only copy (above). The first PUT gives `Blob-Total`; each PUT's `Blob-Offset` says where its bytes go and must be the size
   the server has (409 with the right `Blob-Offset` otherwise). It is complete when it has `Blob-Total` bytes. Only its
   maker writes it. An upload that would leave less than `min_free_gb` (default 10 GB) free on the blobs folder's disk
   is refused `507` (an open file's PUT too, once the disk is that full), so kept originals never fill the server's

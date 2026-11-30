@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"strconv"
@@ -327,5 +328,72 @@ func TestDeleteAccountDeletesTheUsersBlobs(t *testing.T) {
 	}
 	if r := env.graphql(t, hen.client, `{ me { user } }`, nil); len(r.Errors) == 0 && r.Data != nil && string(r.Data["me"]) != "null" {
 		t.Fatalf("the deleted account's certificate still works: %s", r.Data["me"])
+	}
+}
+
+// The only copy (2026-11-30, hen: media kept on the server, managed from the phone): a file its maker's phone keeps
+// no copy of (?only=true) is never deleted to make room nor by media_days; myFiles lists the caller's own files, the
+// biggest first, and its maker deletes one with DELETE.
+func TestTheOnlyCopyStaysAndItsMakerManagesIt(t *testing.T) {
+	env := newTestEnv(t)
+	hen, dana, _ := pairedForMedia(t, env)
+	env.relay.Blobs.MaxTotal = 20
+	only, small, other := burstID(), burstID(), burstID()
+	if resp, _ := env.blobRequest(t, hen, http.MethodPut, only+"?peer=dana&keep=media&only=true", map[string]string{relay.HeaderTotal: "10"}, []byte("0123456789")); resp.StatusCode != 200 {
+		t.Fatalf("PUT: %d", resp.StatusCode)
+	}
+	time.Sleep(5 * time.Millisecond)
+	if resp, _ := env.blobRequest(t, hen, http.MethodPut, small+"?peer=dana&keep=media", map[string]string{relay.HeaderTotal: "4"}, []byte("1234")); resp.StatusCode != 200 {
+		t.Fatalf("PUT: %d", resp.StatusCode)
+	}
+	if resp, _ := env.blobRequest(t, dana, http.MethodPut, other+"?peer=hen&keep=media", map[string]string{relay.HeaderTotal: "2"}, []byte("12")); resp.StatusCode != 200 {
+		t.Fatalf("PUT: %d", resp.StatusCode)
+	}
+
+	r := env.graphql(t, hen.client, `{ myFiles { id size peers groups media only } }`, nil)
+	var files []struct {
+		ID     string
+		Size   int
+		Peers  []string
+		Groups []string
+		Media  bool
+		Only   bool
+	}
+	if err := json.Unmarshal(r.Data["myFiles"], &files); err != nil || len(r.Errors) > 0 {
+		t.Fatalf("myFiles: %s %+v %v", r.Data["myFiles"], r.Errors, err)
+	}
+	if len(files) != 2 || files[0].ID != only || !files[0].Only || files[0].Size != 10 || files[1].ID != small ||
+		files[1].Only || !files[1].Media || len(files[0].Peers) != 1 || files[0].Peers[0] != "dana" {
+		t.Fatalf("myFiles: %+v", files)
+	}
+
+	// Full: a new upload makes room from the others, never the only copy, though it was fetched longest ago.
+	if resp, _ := env.blobRequest(t, hen, http.MethodPut, burstID()+"?peer=dana", map[string]string{relay.HeaderTotal: "8"}, []byte("12345678")); resp.StatusCode != 200 {
+		t.Fatalf("PUT: %d", resp.StatusCode)
+	}
+	if _, ok := env.relay.Blobs.Get(only); !ok {
+		t.Fatal("making room deleted the only copy")
+	}
+	if _, ok := env.relay.Blobs.Get(small); ok {
+		t.Fatal("making room kept the file fetched longest ago")
+	}
+	// More than room without it: refused, the only copy kept.
+	if resp, _ := env.blobRequest(t, hen, http.MethodPut, burstID()+"?peer=dana", map[string]string{relay.HeaderTotal: "15"}, []byte("x")); resp.StatusCode != http.StatusInsufficientStorage {
+		t.Fatalf("an upload that only the only copy's room would fit: %d", resp.StatusCode)
+	}
+	env.relay.Blobs.Expire(time.Now().Add(365*24*time.Hour), time.Now().Add(365*24*time.Hour))
+	if _, ok := env.relay.Blobs.Get(only); !ok {
+		t.Fatal("media_days deleted the only copy")
+	}
+
+	// Someone else can't delete it; its maker can.
+	if resp, _ := env.blobRequest(t, dana, http.MethodDelete, only, nil, nil); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("dana's DELETE: %d", resp.StatusCode)
+	}
+	if resp, _ := env.blobRequest(t, hen, http.MethodDelete, only, nil, nil); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("DELETE: %d", resp.StatusCode)
+	}
+	if _, ok := env.relay.Blobs.Get(only); ok {
+		t.Fatal("its maker's DELETE kept it")
 	}
 }

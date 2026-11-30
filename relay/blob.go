@@ -106,7 +106,8 @@ func setBlobHeaders(w http.ResponseWriter, m blobs.Meta) {
 //
 //   - PUT uploads a file (a voice message, an attachment, a shared picture's preview or original) for ?peer=<user> or
 //     ?group=<id>, resumable: the first PUT gives Blob-Total (or Blob-Open: true, and the PUT with Blob-Last: true
-//     ends it), and each PUT's Blob-Offset is where its bytes go. ?keep=media marks a shared original (media_days).
+//     ends it), and each PUT's Blob-Offset is where its bytes go. ?keep=media marks a shared original (media_days);
+//     ?only=true (on any PUT of its maker's) the only copy, which making room never deletes (blobs.Meta.Only).
 //   - HEAD answers how much the server has (Blob-Offset), so a broken upload can go on.
 //   - GET reads a file once it is complete, from a byte offset with "Range: bytes=N-"; a clip is read while it grows:
 //     its records (a 4-byte big-endian length, then a ClipSegment without its burst id) are sent as they arrive
@@ -222,6 +223,13 @@ func (r *Relay) putBlob(w http.ResponseWriter, req *http.Request, from store.Dev
 	if m.Owner != from.User {
 		http.Error(w, "no such blob", http.StatusNotFound)
 		return
+	}
+	// ?only=true: the maker's phone keeps no copy of its own (blobs.Meta.Only), so making room never deletes it.
+	if req.URL.Query().Get("only") == "true" {
+		if err := r.Blobs.SetOnly(id); err != nil {
+			http.Error(w, "no such blob", http.StatusNotFound)
+			return
+		}
 	}
 	offset := int64(0)
 	if text := req.Header.Get(HeaderOffset); text != "" {

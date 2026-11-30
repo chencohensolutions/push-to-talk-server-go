@@ -8,6 +8,7 @@
 package blobs
 
 import (
+	"cmp"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -91,6 +92,10 @@ type Meta struct {
 	Open bool `json:"open,omitempty"`
 	// "media" for a shared original (KeepMedia).
 	Keep string `json:"keep,omitempty"`
+	// The only copy (2026-11-30, hen: media kept on the server, managed from the phone): its maker's phone kept no
+	// copy of its own (an item shared into Talk that Talk can't read again later), so making room never deletes it;
+	// only its maker does (DELETE, or the phone's Storage › On the server).
+	Only bool `json:"only,omitempty"`
 	// When it was last fetched (a GET; noted at most hourly): media_total_gb lets the one fetched longest ago go first.
 	ReadAt time.Time `json:"read_at,omitempty"`
 	// When its last bytes arrived (a file): an upload left unfinished is deleted staleUpload after it.
@@ -259,6 +264,41 @@ func (s *Store) Create(m Meta) error {
 	}
 	s.metas[m.ID] = &m
 	return nil
+}
+
+// SetOnly marks file id as the only copy (Meta.Only).
+func (s *Store) SetOnly(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.metas[id]
+	if !ok || m.Kind != File {
+		return ErrNotFound
+	}
+	if m.Only {
+		return nil
+	}
+	m.Only = true
+	return s.saveMeta(m)
+}
+
+// FilesOf are the files user made that are uploaded whole, the biggest first: what the phone's Storage › On the
+// server lists.
+func (s *Store) FilesOf(user string) []Meta {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Meta
+	for _, m := range s.metas {
+		if m.Kind == File && m.Owner == user && m.Complete {
+			out = append(out, *m)
+		}
+	}
+	slices.SortFunc(out, func(a, b Meta) int {
+		if a.Size != b.Size {
+			return cmp.Compare(b.Size, a.Size)
+		}
+		return a.Created.Compare(b.Created)
+	})
+	return out
 }
 
 // Get is blob id's meta.
@@ -557,7 +597,9 @@ func (s *Store) Expire(before, mediaBefore time.Time) int {
 			continue
 		}
 		cutoff := before
-		if m.Keep == KeepMedia {
+		if m.Only {
+			cutoff = time.Time{}
+		} else if m.Keep == KeepMedia {
 			// A zero mediaBefore: shared media is kept until MaxTotal needs its room.
 			cutoff = mediaBefore
 		}
@@ -589,7 +631,7 @@ func (s *Store) makeRoom(n int64) bool {
 	var evictable []*Meta
 	for _, m := range s.metas {
 		total += m.Size
-		if m.Kind == File && !m.writing {
+		if m.Kind == File && !m.writing && !m.Only {
 			evictable = append(evictable, m)
 		} else {
 			kept += m.Size
