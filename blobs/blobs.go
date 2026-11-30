@@ -103,6 +103,9 @@ type Meta struct {
 	// For a TalkBuffer: the users it was kept for, and those who have read it to its end.
 	Readers []string `json:"readers,omitempty"`
 	Read    []string `json:"read,omitempty"`
+	// For a TalkBuffer: the push's burst id (the talker's floor when it was kept), so a reader told later (its device
+	// away then) can match it with the push's "clip start" message.
+	Burst string `json:"burst,omitempty"`
 
 	writing bool // an upload is going on
 }
@@ -646,6 +649,32 @@ func (s *Store) ReadToEnd(id, user string) bool {
 	}
 	s.remove(id)
 	return true
+}
+
+// SetBurst notes TalkBuffer id's burst id (see Meta.Burst).
+func (s *Store) SetBurst(id, burst string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.metas[id]
+	if !ok || m.Kind != TalkBuffer || burst == "" || m.Burst == burst {
+		return
+	}
+	m.Burst = burst
+	s.saveMeta(m)
+}
+
+// UnreadTalkBuffers are the TalkBuffers kept for user that user hasn't read to their end, oldest first.
+func (s *Store) UnreadTalkBuffers(user string) []Meta {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Meta
+	for _, m := range s.metas {
+		if m.Kind == TalkBuffer && m.Track != nil && slices.Contains(m.Readers, user) && !slices.Contains(m.Read, user) {
+			out = append(out, *m)
+		}
+	}
+	slices.SortFunc(out, func(a, b Meta) int { return a.Created.Compare(b.Created) })
+	return out
 }
 
 // ExpireTalkBuffers deletes the TalkBuffers made before before (livekit.talk_buffer_hours), and answers how many.

@@ -502,7 +502,11 @@ the room (the relay's rules apply: pairing, blocks, group membership).
 
 **Telling the absent.** Each of those members' devices gets a BufferedTalk frame on /ws (proto/ptt.proto: blob id,
 the push's burst id, the talker's user.device, the chat (peer or group), audio and/or video, when it began) and, when
-not connected, a talk push (the existing kinds), so a sleeping phone wakes for it.
+not connected, a talk push (the existing kinds), so a sleeping phone wakes for it. The frame is not queued, so a
+device is told again each time it connects to /ws: one BufferedTalk per buffer kept for its user that the user hasn't
+read to its end, oldest first (`Relay.TellUnread`; 2026-11-30: a phone whose app was stopped, or that the push woke
+only after the frame had gone, was never told, and the push never showed). The burst id is kept in the blob's meta
+(`burst`) when it is first told, so a later frame carries it too.
 
 **Keeping.** The buffer goes when every reader has read it to its end, or after livekit.talk_buffer_hours (default
 24). It is not the kept-in-chat copy: each phone keeps a push in its chat (Keep voice / Keep video) from what it played
