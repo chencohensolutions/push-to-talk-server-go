@@ -464,6 +464,12 @@ func (r *Relay) Revoked(user string) {
 	}
 	if !exists {
 		forget(store.Device{User: user})
+		// A removed user's encrypted blobs go too (2026-11-30, hen: deleting an account really deletes its data).
+		if r.Blobs != nil {
+			if n := r.Blobs.ForgetUser(user); n > 0 {
+				log.Printf("Deleted %d blobs of removed user %s", n, user)
+			}
+		}
 		if err := r.Book.RemoveUser(user); err != nil {
 			log.Printf("Forgetting the contacts of %s: %v", user, err)
 		}

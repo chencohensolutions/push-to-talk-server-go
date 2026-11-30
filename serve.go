@@ -90,6 +90,23 @@ func (s *server) removedUser(user string) {
 	}
 }
 
+// deleteUser removes user name and everything the server keeps of them: the steps of the admin API's removeUser, for
+// deleteAccount (a user deleting their own account from the app).
+func (s *server) deleteUser(name string) error {
+	user, err := s.users.Remove(name)
+	if err != nil {
+		return err
+	}
+	revoked, err := s.enrollment.Registry.RevokeUser(user.Name, time.Now().UTC())
+	if err != nil {
+		return fmt.Errorf("user %s removed, but its devices couldn't be revoked: %w", user.Name, err)
+	}
+	s.relay.Revoked(user.Name)
+	s.removedUser(user.Name)
+	log.Printf("User %s deleted their account: removed, %d devices revoked", user.Name, revoked)
+	return nil
+}
+
 // restartLiveKit asks livekit.Run to start LiveKit again, and says whether this server runs it.
 func (s *server) restartLiveKit() bool {
 	if s.liveRestart == nil {
@@ -372,6 +389,7 @@ func (s *server) newGraphQLServer() *handler.Server {
 	srv := handler.New(generated.NewExecutableSchema(generated.Config{
 		Resolvers: &resolver.Resolver{Enrollment: s.enrollment, Users: s.users, Relay: s.relay, Invites: s.invites, Now: time.Now, LiveKeys: s.liveKeys, Recorder: s.recorder, TalkBuffers: s.talkBuffers,
 			AppReleases: s.appReleases,
+			DeleteUser:  s.deleteUser,
 			Version:     version.String(),
 			Discovery: func() *model.ServerDiscovery {
 				if s.discovery == nil {
