@@ -10,7 +10,6 @@ import (
 	"unicode"
 
 	"github.com/chencohensolutions/push-to-talk-server-go/enroll"
-
 	"github.com/chencohensolutions/push-to-talk-server-go/graph/model"
 )
 
