@@ -1,9 +1,8 @@
-# go vet and go test on every push and pull request, on Linux and Windows (the owner's server runs Windows).
+# go vet and go test, started by hand only (Actions > Test > Run workflow; development is checked on the owner's Mac), on Linux and Windows (the owner's server runs Windows).
 name: Test
 
 on:
-  push:
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
