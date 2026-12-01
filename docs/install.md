@@ -126,6 +126,35 @@ the server folder and name it in `config.json`:
   doesn't turn push off unnoticed.
 - `fcm.endpoint` (default `https://fcm.googleapis.com`) is for tests.
 
+## Push to iPhones (APNs)
+
+iPhones that aren't connected are woken through Apple's push service (docs/messaging.md, "Push to iPhones"). It is
+optional: without `apns` the server runs as before, says "Push to iPhones: off" at start, and iPhones receive only
+while connected. It needs the **paid Apple developer account**: in the developer account, Certificates,
+Identifiers & Profiles › Keys › +, tick Apple Push Notifications service (APNs), and download the key. Apple gives it
+once, as `AuthKey_<key id>.p8`. Put it in the server folder and name it in `config.json`, with the account's team id
+(Membership details):
+
+```jsonc
+  "apns": {
+    "key_file": "AuthKey_ABC123DEFG.p8",
+    "team_id": "XYZ987TEAM"
+    // "key_id": "ABC123DEFG"          optional: default the one in the file's name
+    // "bundle_id": "com.chencohen.ptt" optional: the iPhone app's bundle id
+  }
+```
+
+- **The key is a secret**, like the FCM one: it can send pushes to every iPhone of the account's apps. Keep it only
+  in the server folder, never in git (`.gitignore` leaves out `AuthKey_*.p8`); copy it by hand when moving the
+  server. If it leaks, revoke it in the developer account and make another.
+- One key serves both Apple addresses, `api.push.apple.com` (TestFlight and App Store builds) and
+  `api.sandbox.push.apple.com` (builds Xcode installs); each iPhone says which it is. The server needs outbound HTTPS
+  (HTTP/2, port 443) to them; nothing comes in. Pure Go, so it runs the same on Windows.
+- A key file that can't be read, or a missing `team_id`, stops the server at start. `apns.endpoint` and
+  `apns.sandbox_endpoint` are for tests.
+- The app needs the Push Notifications capability, and for calls and talk the VoIP and Push to Talk background
+  modes and the PushToTalk entitlement (the app's docs/ios.md).
+
 ## LiveKit
 
 The live talk path (phase 5b, docs/messaging.md "Live talk") runs a stock **livekit-server** beside ptt-server: one

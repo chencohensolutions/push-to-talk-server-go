@@ -49,7 +49,8 @@ const (
 
 // Codes of the push and presence fields (push.graphql).
 const (
-	// CodeInvalidToken: registerPush with a token that can't be an FCM registration token.
+	// CodeInvalidToken: registerPush with a token that can't be an FCM registration token, registerApplePush with one
+	// that can't be an APNs token.
 	CodeInvalidToken = "INVALID_TOKEN"
 )
 

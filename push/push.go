@@ -1,6 +1,6 @@
-// Package push wakes devices that have no open /ws through Firebase Cloud Messaging: a data-only message holding
-// only the kind of wake-up, debounced per device, high priority only where it ends in a notification. See
-// docs/messaging.md, "Push".
+// Package push wakes devices that have no open /ws: Android phones through Firebase Cloud Messaging (a data-only
+// message holding only the kind of wake-up, high priority only where it ends in a notification), iPhones through
+// Apple's APNs (apns.go, appleWake), debounced per device. See docs/messaging.md, "Push".
 package push
 
 import (
@@ -68,9 +68,61 @@ func (k Kind) wake(notifications bool) Wake {
 	return Wake{Kind: Sync.String(), TTL: 24 * time.Hour}
 }
 
+// appleWake is the APNs push of kind k for an iPhone that registered apple (registerApplePush), or false for none.
+// Apple has no data-only high-priority push: a push that shows nothing is a background one, which iOS delivers when
+// it suits it, or not at all. So a message is an alert the app's notification service extension replaces with what
+// it decrypts ("mutable-content"; the server's words are only a fallback key the app translates), a ringing call is
+// a VoIP push (PushKit: the app must ring with CallKit for every one, so only invites are sent PUSH_CALL), and a
+// talk burst is a PushToTalk push when the phone joined a channel. Warm sends nothing: iOS doesn't let an app join a
+// room quietly in the background, and background pushes it doesn't need would spend the app's budget.
+func (k Kind) appleWake(notifications bool, apple enroll.ApplePush) (AppleWake, bool) {
+	background := AppleWake{Token: apple.Token, Sandbox: apple.Sandbox, PushType: "background", Priority: 5,
+		TTL: 24 * time.Hour, Payload: map[string]any{"aps": map[string]any{"content-available": 1}, "kind": k.String()}}
+	alert := func(key string, ttl time.Duration) AppleWake {
+		return AppleWake{Token: apple.Token, Sandbox: apple.Sandbox, PushType: "alert", Priority: 10, TTL: ttl,
+			Payload: map[string]any{"aps": map[string]any{"alert": map[string]any{"loc-key": key},
+				"mutable-content": 1, "sound": "default"}, "kind": k.String()}}
+	}
+	switch k {
+	case Message:
+		if notifications {
+			return alert("push_message", 7*24*time.Hour), true
+		}
+		return background, apple.Token != ""
+	case Call:
+		if apple.VoIPToken != "" {
+			return AppleWake{Token: apple.VoIPToken, Sandbox: apple.Sandbox, PushType: "voip", TopicSuffix: ".voip",
+				Priority: 10, TTL: 30 * time.Second, Payload: map[string]any{"kind": k.String()}}, true
+		}
+		if notifications {
+			m := alert("push_call", 30*time.Second)
+			m.CollapseID = "call"
+			return m, apple.Token != ""
+		}
+	case Talk:
+		if apple.PushToTalkToken != "" {
+			return AppleWake{Token: apple.PushToTalkToken, Sandbox: apple.Sandbox, PushType: "pushtotalk",
+				TopicSuffix: ".voip-ptt", Priority: 10, Payload: map[string]any{"aps": map[string]any{}, "kind": k.String()}}, true
+		}
+		if notifications {
+			m := alert("push_talk", 30*time.Second)
+			m.CollapseID = "talk"
+			return m, apple.Token != ""
+		}
+	case Warm:
+		return AppleWake{}, false
+	}
+	return background, apple.Token != ""
+}
+
 // Sender sends one FCM message (FCM, or a fake in tests).
 type Sender interface {
 	Send(ctx context.Context, token string, m Wake) error
+}
+
+// AppleSender sends one APNs push (APNs, or a fake in tests).
+type AppleSender interface {
+	SendApple(ctx context.Context, m AppleWake) error
 }
 
 const (
@@ -81,9 +133,11 @@ const (
 	retryAfter = 2 * time.Second
 )
 
-// Pusher sends the pushes of one server. A nil Pusher, or one without a Sender, sends nothing.
+// Pusher sends the pushes of one server. A nil Pusher, or one with neither sender, sends nothing.
 type Pusher struct {
+	// Sender reaches Android phones (FCM), Apple iPhones (APNs); either may be nil (not in config.json).
 	Sender   Sender
+	Apple    AppleSender
 	Registry *enroll.Registry
 	// Connected says whether a device has /ws open now: it gets no push.
 	Connected func(store.Device) bool
@@ -103,14 +157,14 @@ type debounce struct {
 	timer   *time.Timer
 }
 
-// New is a pusher over sender (nil: no pushes) and the registry's tokens.
-func New(sender Sender, registry *enroll.Registry, connected func(store.Device) bool) *Pusher {
-	return &Pusher{Sender: sender, Registry: registry, Connected: connected, Window: DefaultWindow,
+// New is a pusher over sender and apple (nil: no pushes of that kind) and the registry's tokens.
+func New(sender Sender, apple AppleSender, registry *enroll.Registry, connected func(store.Device) bool) *Pusher {
+	return &Pusher{Sender: sender, Apple: apple, Registry: registry, Connected: connected, Window: DefaultWindow,
 		RetryAfter: retryAfter, Now: time.Now, devices: map[store.Device]*debounce{}}
 }
 
 // On says whether the pusher sends anything.
-func (p *Pusher) On() bool { return p != nil && p.Sender != nil }
+func (p *Pusher) On() bool { return p != nil && (p.Sender != nil || p.Apple != nil) }
 
 // Queued says that an envelope worth kind was queued for d, which has no /ws open. The first push for a device goes
 // at once; what comes within the window after it becomes one more push of the most urgent kind, at its end.
@@ -170,32 +224,31 @@ func (p *Pusher) send(d store.Device, kind Kind) {
 	p.push(d, kind)
 }
 
-// push sends kind to d's registered token, trying again after a passing failure, and drops a token FCM says is
-// gone.
+// push sends kind to d's registered token, trying again after a passing failure, and drops a token FCM or APNs says
+// is gone.
 func (p *Pusher) push(d store.Device, kind Kind) {
 	target, ok := p.Registry.PushTarget(d.User, d.Number, p.Now())
 	if !ok {
 		return
 	}
-	m := kind.wake(target.NotificationsEnabled)
 	wait := p.RetryAfter
 	for attempt := 1; ; attempt++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		err := p.Sender.Send(ctx, target.FCMToken, m)
+		token, err := p.sendTo(ctx, target, kind)
 		cancel()
 		switch {
-		case err == nil:
+		case token == "" || err == nil:
 			return
 		case errors.Is(err, ErrUnregistered):
-			if _, err := p.Registry.DropPushToken(target.FCMToken); err != nil {
+			if _, err := p.Registry.DropPushToken(token); err != nil {
 				log.Printf("Push to device %d of %s: dropping its token: %v", d.Number, d.User, err)
 			}
-			log.Printf("Push to device %d of %s: its FCM token is gone, dropped", d.Number, d.User)
+			log.Printf("Push to device %d of %s: its push token is gone, dropped (%v)", d.Number, d.User, err)
 			return
 		}
 		var retry RetryError
 		if !errors.As(err, &retry) || attempt == attempts {
-			log.Printf("Push (%s) to device %d of %s: %v", m.Kind, d.Number, d.User, err)
+			log.Printf("Push (%s) to device %d of %s: %v", kind, d.Number, d.User, err)
 			return
 		}
 		time.Sleep(wait)
@@ -203,15 +256,34 @@ func (p *Pusher) push(d store.Device, kind Kind) {
 	}
 }
 
+// sendTo sends kind to target through FCM or APNs, whichever it registered with, and answers the token it went to
+// ("": nothing to send, or no sender for that platform).
+func (p *Pusher) sendTo(ctx context.Context, target enroll.Device, kind Kind) (string, error) {
+	if target.Apple != nil {
+		if p.Apple == nil {
+			return "", nil
+		}
+		m, ok := kind.appleWake(target.NotificationsEnabled, *target.Apple)
+		if !ok || m.Token == "" {
+			return "", nil
+		}
+		return m.Token, p.Apple.SendApple(ctx, m)
+	}
+	if p.Sender == nil || target.FCMToken == "" {
+		return "", nil
+	}
+	return target.FCMToken, p.Sender.Send(ctx, target.FCMToken, kind.wake(target.NotificationsEnabled))
+}
+
 // AppUpdateTTL is how long FCM keeps an "app_update" push for a phone that is off.
 const AppUpdateTTL = 7 * 24 * time.Hour
 
-// AppUpdate tells every device with a push token that a new release of the app is out (package apprelease): a
-// normal-priority "app_update" push, kept a week, sent to connected devices too (the app takes it while open as
-// well). The phone then reads appRelease and offers the update. The pushes go one after another, in the background;
+// AppUpdate tells every Android device with a push token that a new release of the app is out (package
+// apprelease): a normal-priority "app_update" push, kept a week, sent to connected devices too (the app takes it
+// while open as well). iPhones are left out: their updates come through TestFlight or the App Store. The phone then reads appRelease and offers the update. The pushes go one after another, in the background;
 // AppUpdate answers how many devices they go to.
 func (p *Pusher) AppUpdate() int {
-	if !p.On() {
+	if p == nil || p.Sender == nil {
 		return 0
 	}
 	now := p.Now()
@@ -223,7 +295,7 @@ func (p *Pusher) AppUpdate() int {
 			continue
 		}
 		seen[key] = true
-		if target, ok := p.Registry.PushTarget(d.User, d.DeviceNumber, now); ok {
+		if target, ok := p.Registry.PushTarget(d.User, d.DeviceNumber, now); ok && target.FCMToken != "" {
 			targets = append(targets, target)
 		}
 	}

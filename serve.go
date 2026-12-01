@@ -244,7 +244,23 @@ func openServer(config auth.AppConfig) (*server, error) {
 	} else {
 		log.Printf("Push: off (no fcm in config.json); phones receive only while connected")
 	}
-	s.relay.Push = push.New(sender, enrollment.Registry, s.relay.Connected)
+	var apple push.AppleSender
+	if config.ApplePushOn() {
+		a := config.APNs
+		bundle := a.BundleID
+		if bundle == "" {
+			bundle = auth.DefaultAppleBundleID
+		}
+		apns, err := push.LoadAPNs(a.KeyFile, a.KeyID, a.TeamID, bundle, a.Endpoint, a.SandboxEndpoint)
+		if err != nil {
+			return nil, fmt.Errorf("config.json apns: %w", err)
+		}
+		log.Printf("Push to iPhones: on, through APNs for %s", apns.BundleID())
+		apple = apns
+	} else {
+		log.Printf("Push to iPhones: off (no apns in config.json); iPhones receive only while connected")
+	}
+	s.relay.Push = push.New(sender, apple, enrollment.Registry, s.relay.Connected)
 	if config.LiveKitOn() {
 		keys, err := livekit.LoadKeys(config.LiveKit.KeysFile)
 		if err != nil {

@@ -121,7 +121,8 @@ func (r *queryResolver) ServerInfo(ctx context.Context) (*model.ServerInfo, erro
 		Version:           r.Version,
 		DeviceNumber:      r.device(ctx).DeviceNumber,
 		Discovery:         found,
-		Push:              r.Relay != nil && r.Relay.Push.On(),
+		Push:              r.Relay != nil && r.Relay.Push.On() && r.Relay.Push.Sender != nil,
+		ApplePush:         r.Relay != nil && r.Relay.Push.On() && r.Relay.Push.Apple != nil,
 		LiveTalk:          r.LiveKeys != nil,
 		KeepsCalls:        r.Recorder != nil,
 	}, nil
@@ -135,7 +136,7 @@ func (r *queryResolver) Me(ctx context.Context) (*model.Me, error) {
 	}
 	device := r.device(ctx)
 	me := &model.Me{User: user.Name, DeviceNumber: device.DeviceNumber, DeviceName: device.Name,
-		PresenceVisible: !user.PresenceHidden, HearVisible: !user.HearHidden, PushRegistered: device.FCMToken != "",
+		PresenceVisible: !user.PresenceHidden, HearVisible: !user.HearHidden, PushRegistered: device.Registered(),
 		NotificationsEnabled: device.NotificationsEnabled}
 	if current := r.Users.Find(user.Name); current != nil {
 		me.PresenceVisible = !current.PresenceHidden

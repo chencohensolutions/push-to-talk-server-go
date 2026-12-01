@@ -46,6 +46,18 @@ type AppRelease struct {
 	PublishedAt time.Time `json:"publishedAt"`
 }
 
+// An iPhone's APNs tokens (registerApplePush).
+type ApplePushInput struct {
+	// The device token for alerts and background pushes (registerForRemoteNotifications).
+	Token string `json:"token"`
+	// PushKit's VoIP token, for ringing calls; null when the app has none.
+	VoipToken *string `json:"voipToken,omitempty"`
+	// The PushToTalk channel's push token, for talk bursts; null while the app has joined no channel.
+	PushToTalkToken *string `json:"pushToTalkToken,omitempty"`
+	// A development build (aps-environment development): pushed through Apple's sandbox.
+	Sandbox bool `json:"sandbox"`
+}
+
 type CallRecording struct {
 	Call string `json:"call"`
 	// The server is keeping the call now.
@@ -225,7 +237,7 @@ type Me struct {
 	PresenceVisible bool `json:"presenceVisible"`
 	// The user shows contacts whether they can hear talk now (setHearVisible).
 	HearVisible bool `json:"hearVisible"`
-	// The calling device has an FCM token registered (registerPush).
+	// The calling device has an FCM token (registerPush) or APNs tokens (registerApplePush) registered.
 	PushRegistered bool `json:"pushRegistered"`
 	// The calling device registered notifications as on.
 	NotificationsEnabled bool `json:"notificationsEnabled"`
@@ -358,6 +370,8 @@ type ServerInfo struct {
 	Discovery *ServerDiscovery `json:"discovery,omitempty"`
 	// The server can wake phones through FCM (config.json has an fcm service account). Without it, a phone receives only while connected.
 	Push bool `json:"push"`
+	// The server can wake iPhones through APNs (config.json has an apns key). Without it, an iPhone receives only while connected.
+	ApplePush bool `json:"applePush"`
 	// The server has the live talk path (LiveKit): talkToken works.
 	LiveTalk bool `json:"liveTalk"`
 	// The server can keep calls (livekit.keep_calls): the call screen offers Record.
