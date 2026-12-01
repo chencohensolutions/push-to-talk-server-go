@@ -96,6 +96,9 @@ func (r *Resolver) prekeyCount(d store.Device) (*model.PrekeyCount, error) {
 const (
 	// maxPushToken is the longest FCM registration token registerPush takes (they are about 160 characters).
 	maxPushToken = 4096
+	// maxAppleToken is the longest APNs token registerApplePush takes (device tokens are 64 hex digits today; Apple
+	// says they may grow).
+	maxAppleToken = 200
 	// maxPresenceUsers is the most users one presence query answers for.
 	maxPresenceUsers = 500
 )
@@ -106,4 +109,17 @@ func keyProtection(stored string) model.KeyProtection {
 		return k
 	}
 	return model.KeyProtectionSoftware
+}
+
+// appleToken says whether token can be an APNs token: hex, at most maxAppleToken characters; "" is none.
+func appleToken(token string) bool {
+	if len(token) > maxAppleToken || len(token)%2 != 0 {
+		return false
+	}
+	for _, c := range token {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
 }

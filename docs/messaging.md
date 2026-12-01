@@ -269,6 +269,46 @@ collapse keys do the rest on the phone's side: ten pending `message` wake-ups ar
 or a `5xx` is tried twice more, a few seconds apart; other failures are logged and dropped (the envelope stays
 queued, and the next push or the next connection gets it).
 
+### Push to iPhones (APNs)
+
+An iPhone registers its APNs tokens instead of an FCM token, with **`registerApplePush(push, notificationsEnabled)`**
+→ `true`: `push` is `{ token voipToken pushToTalkToken sandbox }`, the tokens in hex as iOS gives them (`token` from
+`registerForRemoteNotifications`, `voipToken` from PushKit, `pushToTalkToken` from the PushToTalk channel the app
+joined; either of the last two may be null), and `sandbox` true for a development build (Xcode installs it with
+`aps-environment` development), which Apple pushes through its sandbox. They are kept as `apple` in the device's
+entry in `devices.json`. A device has an FCM token or APNs tokens, never both: registering one drops the other. Null
+removes them. A token another device had moves to the caller; a token that isn't hex or is over 200 characters is
+`INVALID_TOKEN`. Revoking clears them, and a token Apple answers as gone (`410`, `BadDeviceToken`,
+`DeviceTokenNotForTopic`) is dropped alone (the VoIP token can go while the alert token stays). `me.pushRegistered`
+is true for either; `serverInfo.applePush` says whether the server has an APNs key (`apns` in config.json,
+docs/install.md); without one the tokens are still stored, and the server sends iPhones nothing.
+
+Apple has no data-only high-priority push: a push that shows nothing is a background push, which iOS delivers when it
+suits it, or not at all. So each kind is sent as the push iOS treats right (topic: the bundle id, `com.chencohen.ptt`
+unless `apns.bundle_id` says otherwise):
+
+| `kind` | Push (`apns-push-type`, topic) | Priority | Kept |
+|---|---|---|---|
+| `message`, notifications on | `alert`, the bundle id; `{"aps":{"alert":{"loc-key":"push_message"},"mutable-content":1,"sound":"default"},"kind":"message"}` | 10 | a week |
+| `call` with a VoIP token | `voip`, `<bundle>.voip`; `{"kind":"call"}` | 10 | 30 s |
+| `call` without, notifications on | `alert` (`loc-key` `push_call`, collapse id `call`) | 10 | 30 s |
+| `talk` with a PushToTalk token | `pushtotalk`, `<bundle>.voip-ptt`; `{"aps":{},"kind":"talk"}` | 10 | now or never |
+| `talk` without, notifications on | `alert` (`loc-key` `push_talk`, collapse id `talk`) | 10 | 30 s |
+| `warm` | nothing | | |
+| the rest (`sync`, `media`, and any kind with notifications off) | `background`; `{"aps":{"content-available":1},"kind":"…"}` | 5 | a day |
+
+- **An alert carries no words of the message.** The app's notification service extension (`mutable-content`) wakes
+  for it, fetches and decrypts the envelope and replaces the notification; the `loc-key` is only what iOS shows when
+  the extension can't, in the app's own words.
+- **A VoIP push must ring.** iOS ends an app that gets a PushKit push without reporting a call to CallKit, so phones
+  send `PUSH_CALL` only with a call's invite.
+- **`app_update` isn't sent to iPhones**: their updates come from TestFlight or the App Store.
+- The server signs in with the account's token-based key: a JWT signed ES256 (header `kid`, claims `iss` the team
+  id and `iat`), made again every 40 minutes, and sends over HTTP/2 to `https://api.push.apple.com/3/device/<token>`
+  (`api.sandbox.push.apple.com` for development builds). A `403 ExpiredProviderToken` or `InvalidProviderToken`
+  signs again; `429` and `5xx` are tried again like FCM's. Debounce and the rules for connected devices are the
+  same as for FCM. Apple sees what Google does: that a device was woken, when, and the kind.
+
 ## Presence
 
 A small "who is connected" signal, only between contacts (paired, neither blocked the other):
@@ -476,8 +516,8 @@ database runs in WAL mode; the server writes the log back into `ptt.db` when it 
 Who is paired with whom and who blocked whom, who sends to whom and when, how big each envelope is (and each shared
 picture's preview and original, and who asked whom for an original), the type of each
 (a pair request is told apart by its token), the push kind the sender chose (message, sync, none), the public keys,
-each device's FCM token, when each user is connected, and the IP addresses. Google sees that a device was woken, when,
-and the kind (`message` or `sync`), nothing else. Never the content: text, receipts, typing, sync messages and key
+each device's FCM token or APNs tokens, when each user is connected, and the IP addresses. Google (Apple, for an
+iPhone) sees that a device was woken, when, and the kind (`message` or `sync`), nothing else. Never the content: text, receipts, typing, sync messages and key
 messages are all ciphertext of the same kinds.
 
 ## Talk buffer: the server buffer for pushes (2026-11-25, hen: "server buffer", "send each push once")

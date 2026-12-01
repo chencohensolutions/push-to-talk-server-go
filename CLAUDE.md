@@ -28,7 +28,7 @@ The docs describe what is built, and must be kept in step with the code in the s
   `push_kind`, the FCM data message, priorities, debounce), presence (`presence`, the `Presence` frame,
   `setPresenceVisible`), talk (floor control, `TalkStart`/`TalkState`/`ClipSegment`), live talk (`talkToken`, `/rtc`, rooms), calls (`callToken`), saved calls (`callRecording`, the recorder), blobs (`/blob/<id>`: clips,
   voice messages, attachments), the queue in `ptt.db`, linking (PROVISIONING) and what revocation does to a socket.
-- [docs/install.md](docs/install.md): `ptt-server setup`, app updates (`app_releases`, `appRelease`, the `app_update` push), LiveKit (`livekit`, its files, the program), the `fcm` setting and its service-account key, the Windows
+- [docs/install.md](docs/install.md): `ptt-server setup`, app updates (`app_releases`, `appRelease`, the `app_update` push), LiveKit (`livekit`, its files, the program), the `fcm` setting and its service-account key, the `apns` setting and its `.p8` key, the Windows
   service, ports, versions, and what Journal has that this server intentionally leaves out (media, search, faces,
   copies, peers and swaps, indexes, ONNX, vips, jxl, bundle downloads, installer, releases, self-update).
 
@@ -37,7 +37,8 @@ message queue, pairing, linking a phone, invites (one link and its passcode, sen
 enroll a friend and pair them; the server sends no invite mail). Emails are the users' identity (2026-11-22): with
 `gmail` in config.json, `enroll-code <email>` mails the enrollment link through the Gmail API with the send-only
 grant `ptt-server mail-login` keeps (package `mail`, `enrollmail.go`; no password is stored). Phase 3, server side built: `registerPush` (`fcm_token`
-and `notifications_enabled` in the registry), the FCM sender (package `push`), `Send.push_kind`, presence. Phase 4, server side built: groups (`groups.json`, routing only; the group Send). Phase 5a, server side built: floor
+and `notifications_enabled` in the registry), the FCM sender (package `push`), `Send.push_kind`, presence; iPhones:
+`registerApplePush` (`apple` in the registry) and the APNs sender (`push/apns.go`, `apns` in config.json, optional). Phase 4, server side built: groups (`groups.json`, routing only; the group Send). Phase 5a, server side built: floor
 control and clips on `/ws`, `/blob`. Phase 5b, server side built: LiveKit beside the server (`livekit` in config.json,
 setup writes `livekit.yaml` and `livekit.keys`), `/rtc`, `talkToken`, UDP 7882 and TCP 7881 in `serverPorts`. Phase 6, server side built: `callToken` (a room per call, `livekit.max_call_devices`, 32 by default); calls are
 signalled end to end. While someone in a call records it (`recordCall`, `stopRecordingCall`), the server keeps its encrypted
@@ -79,7 +80,7 @@ bin/protoc --plugin=protoc-gen-go=bin/protoc-gen-go --go_out=. \
 - The admin commands read `config.json` and `admin.token` in the current folder (or beside the program), so run them
   from the server folder.
 - `config.json`, `certs/`, `users.json`, `devices.json`, `devices.revoked.json`, `pairs.json`, `groups.json`, `blobs/`, `livekit.yaml`, `livekit.keys`, `invites.json`, `app-release.json`,
-  `ptt.db`, `admin.token`, `gmail-client.json`, `gmail.token` and the FCM service-account key (`*-firebase-adminsdk-*.json`) are gitignored local state.
+  `ptt.db`, `admin.token`, `gmail-client.json`, `gmail.token`, the FCM service-account key (`*-firebase-adminsdk-*.json`) and the APNs key (`AuthKey_*.p8`) are gitignored local state.
   `config.example.json` shows the shape. A second server for testing runs from its own folder with its own `port`
   and `admin_addr`, and `"port_mapping": false` so it leaves the router to the real one (docs/install.md).
 - **After changing the public schema or `proto/ptt.proto`**, the client must get the copy: in `../push-to-talk-kmp`
@@ -133,8 +134,9 @@ fields); introspection is blocked too. Resolvers get the user with `auth.FromCon
 - `relay`: who may reach whom, the Send checks (`route`; `Send` routes, then pushes; `groups.go`, the group Send and `GROUP_CHANGED`; `talk.go`, the floors and bursts; `blob.go`, `/blob`; `live.go`, rooms), the active devices, `/ws`
   (`ServeHTTP`, github.com/coder/websocket), presence (`presence.go`: online users, last seen, the Presence frames),
   `Revoked` (closes sockets, drops keys and queues) and the hourly `Sweep`.
-- `push`: FCM's HTTP v1 API (`fcm.go`: the service account, the RS256 JWT sign-in, standard library only) and the
-  `Pusher` (the kinds, priorities and TTLs, the per-device debounce, retries, dropping gone tokens).
+- `push`: FCM's HTTP v1 API (`fcm.go`: the service account, the RS256 JWT sign-in, standard library only), Apple's
+  APNs (`apns.go`: the `.p8` key, ES256 provider tokens, HTTP/2; `appleWake` picks alert, VoIP, PushToTalk or
+  background per kind) and the `Pusher` (the kinds, priorities and TTLs, the per-device debounce, retries, dropping gone tokens).
 - `proto`: `ptt.proto` and its generated Go code in `proto/pttv1` (google.golang.org/protobuf).
 - `apprelease`: follows the app's GitHub releases hourly (`app_releases`, `app-release.json`), answers `appRelease`
   and has the `Pusher` send `app_update` to every phone for a new one (or on `ptt-server app-update --push`) (docs/install.md, "App updates").

@@ -37,9 +37,56 @@ type Device struct {
 	// revoking clears them, and a token FCM answers as gone is dropped.
 	FCMToken             string `json:"fcm_token,omitempty"`
 	NotificationsEnabled bool   `json:"notifications_enabled,omitempty"`
+	// An iPhone's APNs tokens instead (registerApplePush); a device has these or an FCM token, never both. Kept,
+	// cleared and dropped like the FCM token.
+	Apple *ApplePush `json:"apple,omitempty"`
 	// When the device last reached the server with this certificate (a request or its /ws closing), to the minute:
 	// what Your devices shows (OwnDevice.lastSeenAt). Nil when it never did since this was kept (2026-11-22).
 	LastSeenAt *time.Time `json:"last_seen_at,omitempty"`
+}
+
+// ApplePush is an iPhone's APNs registration: the token for alerts and background pushes, PushKit's VoIP token for
+// ringing calls and the PushToTalk channel's token for talk bursts (each "" when it has none), and whether the app
+// is a development build, pushed through Apple's sandbox.
+type ApplePush struct {
+	Token           string `json:"token,omitempty"`
+	VoIPToken       string `json:"voip_token,omitempty"`
+	PushToTalkToken string `json:"push_to_talk_token,omitempty"`
+	Sandbox         bool   `json:"sandbox,omitempty"`
+}
+
+// has says whether token is one of a's.
+func (a *ApplePush) has(token string) bool {
+	return a != nil && token != "" && (a.Token == token || a.VoIPToken == token || a.PushToTalkToken == token)
+}
+
+// without is a with token removed, or nil when it then has none.
+func (a *ApplePush) without(token string) *ApplePush {
+	if a == nil {
+		return nil
+	}
+	c := *a
+	if c.Token == token {
+		c.Token = ""
+	}
+	if c.VoIPToken == token {
+		c.VoIPToken = ""
+	}
+	if c.PushToTalkToken == token {
+		c.PushToTalkToken = ""
+	}
+	if c.Token == "" && c.VoIPToken == "" && c.PushToTalkToken == "" {
+		return nil
+	}
+	return &c
+}
+
+// Registered says whether the device can be pushed: an FCM token or APNs tokens.
+func (d Device) Registered() bool { return d.FCMToken != "" || d.Apple != nil }
+
+// clearPush forgets the device's push registration (revoked).
+func (d *Device) clearPush() {
+	d.FCMToken, d.NotificationsEnabled, d.Apple = "", false, nil
 }
 
 var (
@@ -209,7 +256,7 @@ func (r *Registry) Revoke(serial string, at time.Time) (Device, error) {
 		if r.devices[i].RevokedAt == nil {
 			previous := r.devices[i]
 			r.devices[i].RevokedAt = &at
-			r.devices[i].FCMToken, r.devices[i].NotificationsEnabled = "", false
+			r.devices[i].clearPush()
 			if err := r.save(); err != nil {
 				r.devices[i] = previous
 				return Device{}, err
@@ -261,7 +308,7 @@ func (r *Registry) revokeWhere(at time.Time, match func(Device) bool) error {
 	for i := range r.devices {
 		if match(r.devices[i]) && r.devices[i].RevokedAt == nil {
 			r.devices[i].RevokedAt = &at
-			r.devices[i].FCMToken, r.devices[i].NotificationsEnabled = "", false
+			r.devices[i].clearPush()
 			changed = true
 		}
 	}
@@ -356,7 +403,7 @@ func (r *Registry) SetPush(user string, number int, token string, notifications 
 				continue
 			}
 			found = true
-			d.FCMToken, d.NotificationsEnabled = token, notifications && token != ""
+			d.FCMToken, d.NotificationsEnabled, d.Apple = token, notifications && token != "", nil
 		case token != "" && d.FCMToken == token:
 			d.FCMToken, d.NotificationsEnabled = "", false
 		}
@@ -371,8 +418,54 @@ func (r *Registry) SetPush(user string, number int, token string, notifications 
 	return nil
 }
 
-// DropPushToken removes token from the device that has it, after FCM answered that it is gone. It reports whether a
-// device had it.
+// SetApplePush records an iPhone's APNs tokens for device number of user, as SetPush does an FCM token (and drops
+// that one); nil or no tokens removes them. Another device that had one of the same tokens loses it.
+func (r *Registry) SetApplePush(user string, number int, apple *ApplePush, notifications bool) error {
+	if apple != nil && apple.Token == "" && apple.VoIPToken == "" && apple.PushToTalkToken == "" {
+		apple = nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	previous := append([]Device(nil), r.devices...)
+	found := false
+	for i := range r.devices {
+		d := &r.devices[i]
+		if d.User == user && d.DeviceNumber == number {
+			if d.RevokedAt != nil || r.isRevokedLocked(d.Serial) {
+				continue
+			}
+			found = true
+			var copied *ApplePush
+			if apple != nil {
+				c := *apple
+				copied = &c
+			}
+			d.FCMToken, d.Apple, d.NotificationsEnabled = "", copied, notifications && apple != nil
+			continue
+		}
+		if apple != nil {
+			for _, token := range []string{apple.Token, apple.VoIPToken, apple.PushToTalkToken} {
+				if d.Apple.has(token) {
+					d.Apple = d.Apple.without(token)
+				}
+			}
+			if d.Apple == nil && d.FCMToken == "" {
+				d.NotificationsEnabled = false
+			}
+		}
+	}
+	if !found {
+		return ErrDeviceNotFound
+	}
+	if err := r.save(); err != nil {
+		r.devices = previous
+		return err
+	}
+	return nil
+}
+
+// DropPushToken removes token from the device that has it, after FCM or APNs answered that it is gone. It reports
+// whether a device had it.
 func (r *Registry) DropPushToken(token string) (bool, error) {
 	if token == "" {
 		return false, nil
@@ -382,8 +475,16 @@ func (r *Registry) DropPushToken(token string) (bool, error) {
 	previous := append([]Device(nil), r.devices...)
 	dropped := false
 	for i := range r.devices {
-		if r.devices[i].FCMToken == token {
-			r.devices[i].FCMToken, r.devices[i].NotificationsEnabled = "", false
+		d := &r.devices[i]
+		switch {
+		case d.FCMToken == token:
+			d.FCMToken, d.NotificationsEnabled = "", false
+			dropped = true
+		case d.Apple.has(token):
+			d.Apple = d.Apple.without(token)
+			if d.Apple == nil {
+				d.NotificationsEnabled = false
+			}
 			dropped = true
 		}
 	}
@@ -398,14 +499,14 @@ func (r *Registry) DropPushToken(token string) (bool, error) {
 }
 
 // PushTarget is the certificate of device number of user that pushes go to: not revoked, not expired at now, with
-// an FCM token; the newest one when a renewal is in flight.
+// an FCM token or APNs tokens; the newest one when a renewal is in flight.
 func (r *Registry) PushTarget(user string, number int, now time.Time) (Device, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	var best Device
 	found := false
 	for _, d := range r.devices {
-		if d.User != user || d.DeviceNumber != number || d.FCMToken == "" || d.RevokedAt != nil ||
+		if d.User != user || d.DeviceNumber != number || !d.Registered() || d.RevokedAt != nil ||
 			r.isRevokedLocked(d.Serial) || !now.Before(d.ExpiresAt) {
 			continue
 		}

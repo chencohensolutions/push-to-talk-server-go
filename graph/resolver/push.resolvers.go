@@ -9,6 +9,8 @@ import (
 	"context"
 	"unicode"
 
+	"github.com/chencohensolutions/push-to-talk-server-go/enroll"
+
 	"github.com/chencohensolutions/push-to-talk-server-go/graph/model"
 )
 
@@ -31,6 +33,28 @@ func (r *mutationResolver) RegisterPush(ctx context.Context, token *string, noti
 		}
 	}
 	if err := r.Enrollment.Registry.SetPush(caller.User, caller.Number, text, notificationsEnabled); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// RegisterApplePush is the resolver for the registerApplePush field.
+func (r *mutationResolver) RegisterApplePush(ctx context.Context, push *model.ApplePushInput, notificationsEnabled bool) (bool, error) {
+	caller, err := r.caller(ctx)
+	if err != nil {
+		return false, err
+	}
+	var apple *enroll.ApplePush
+	if push != nil {
+		apple = &enroll.ApplePush{Token: push.Token, VoIPToken: deref(push.VoipToken),
+			PushToTalkToken: deref(push.PushToTalkToken), Sandbox: push.Sandbox}
+		for _, token := range []string{apple.Token, apple.VoIPToken, apple.PushToTalkToken} {
+			if !appleToken(token) {
+				return false, coded(CodeInvalidToken, "an APNs token is hex, at most %d characters", maxAppleToken)
+			}
+		}
+	}
+	if err := r.Enrollment.Registry.SetApplePush(caller.User, caller.Number, apple, notificationsEnabled); err != nil {
 		return false, err
 	}
 	return true, nil

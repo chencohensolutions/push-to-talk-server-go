@@ -1,6 +1,7 @@
 # --- Push and presence (phase 3) ----------------------------------------------------------------------------------
 # See docs/messaging.md, "Push" and "Presence". A device without an open /ws is woken by a data-only FCM message that
 # carries only the kind of wake-up ({"kind": "message"}, "sync", "talk" or "call"); the phone connects and fetches.
+# An iPhone registers APNs tokens instead (registerApplePush) and is woken through Apple, with the same "kind".
 #
 # Errors a device acts on carry a code in extensions.code: NOT_ENROLLED, INVALID_TOKEN.
 
@@ -14,6 +15,17 @@ extend type Mutation {
   characters. True when stored.
   """
   registerPush(token: String, notificationsEnabled: Boolean!): Boolean!
+  """
+  An iPhone's registerPush: registers the calling device's APNs tokens, in hex as iOS gives them, in place of an
+  FCM token (a device has one or the other). The server sends a message as an alert the app's notification service
+  extension replaces with what it decrypts, a ringing call (PUSH_CALL) as a VoIP push when voipToken is given, a talk
+  burst as a PushToTalk push when pushToTalkToken is given, and the rest as background pushes (docs/messaging.md,
+  "Push to iPhones"). Call it after enrolling, whenever iOS gives a new token, joins or leaves its PushToTalk
+  channel, and whenever notifications are turned on or off. Null removes the registration. A token another device
+  had is taken from it. INVALID_TOKEN for a token that isn't hex, or is over 200 characters. True when stored; the
+  server stores the tokens even when it has no Apple key yet (ServerInfo.applePush).
+  """
+  registerApplePush(push: ApplePushInput, notificationsEnabled: Boolean!): Boolean!
   """
   Shows or hides the caller's user's presence (online now, last seen) from its contacts. Hidden works both ways: a
   user who hides theirs sees nobody's. Visible unless set. Answers the setting now.
@@ -40,7 +52,7 @@ extend type Me {
   presenceVisible: Boolean!
   "The user shows contacts whether they can hear talk now (setHearVisible)."
   hearVisible: Boolean!
-  "The calling device has an FCM token registered (registerPush)."
+  "The calling device has an FCM token (registerPush) or APNs tokens (registerApplePush) registered."
   pushRegistered: Boolean!
   "The calling device registered notifications as on."
   notificationsEnabled: Boolean!
@@ -49,6 +61,20 @@ extend type Me {
 extend type ServerInfo {
   "The server can wake phones through FCM (config.json has an fcm service account). Without it, a phone receives only while connected."
   push: Boolean!
+  "The server can wake iPhones through APNs (config.json has an apns key). Without it, an iPhone receives only while connected."
+  applePush: Boolean!
+}
+
+"An iPhone's APNs tokens (registerApplePush)."
+input ApplePushInput {
+  "The device token for alerts and background pushes (registerForRemoteNotifications)."
+  token: String!
+  "PushKit's VoIP token, for ringing calls; null when the app has none."
+  voipToken: String
+  "The PushToTalk channel's push token, for talk bursts; null while the app has joined no channel."
+  pushToTalkToken: String
+  "A development build (aps-environment development): pushed through Apple's sandbox."
+  sandbox: Boolean!
 }
 
 type Presence {
