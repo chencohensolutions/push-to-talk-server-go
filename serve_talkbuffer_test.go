@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/chencohensolutions/push-to-talk-server-go/blobs"
+	pb "github.com/chencohensolutions/push-to-talk-server-go/proto/pttv1"
 	"github.com/chencohensolutions/push-to-talk-server-go/recorder"
 	"github.com/chencohensolutions/push-to-talk-server-go/store"
 )
@@ -75,9 +76,14 @@ func TestTheTalkerIsToldItsPushWasKept(t *testing.T) {
 			Codec: "video/vp8", Started: started, Recording: started}}); err != nil {
 		t.Fatal(err)
 	}
+	floor := burstID()
+	henSocket.talk(t, floor, "dana", "")
 	env.relay.TellBuffered(recorder.Buffered{Blob: id, Conv: recorder.Conversation{Owner: "hen", Peer: "dana"},
 		Talker: "hen.1", Media: "video", Codec: "video/vp8", Started: started, Readers: []string{"dana"}})
 	k := henSocket.next(t, "talk_kept").GetTalkKept()
+	if k.BurstId != floor {
+		t.Fatalf("TalkKept's burst: %v", k)
+	}
 	if k.BlobId != id || k.Peer != "dana" || k.Media != "video" || k.StartedAt != started.UnixMilli() {
 		t.Fatalf("the talker's TalkKept: %v", k)
 	}
@@ -86,5 +92,37 @@ func TestTheTalkerIsToldItsPushWasKept(t *testing.T) {
 	again := env.socket(t, hen)
 	if k := again.next(t, "talk_kept").GetTalkKept(); k.BlobId != id {
 		t.Fatalf("TalkKept on connecting: %v", k)
+	}
+}
+
+// The first packet reaches the recorder before the talker's phone asks for the floor, so the buffer starts without a
+// burst id: the talker is told once the floor is held, with that burst (2026-12-01: 131 of 133 buffers had none).
+func TestTheTalkerIsToldWithTheBurstOnceItHoldsTheFloor(t *testing.T) {
+	env := newTestEnv(t)
+	env.addUsers(t, "hen", "dana")
+	hen, dana := env.phone(t, "hen"), env.phone(t, "dana")
+	env.uploadKeys(t, hen, ecKey())
+	env.uploadKeys(t, dana, ecKey())
+	henSocket := env.socket(t, hen)
+	env.pair(t, dana, []store.Device{dev(dana)}, hen, henSocket)
+
+	started := time.Now().UTC()
+	id := burstID()
+	if err := env.relay.Blobs.Create(blobs.Meta{ID: id, Kind: blobs.TalkBuffer, Owner: "hen", Peer: "dana",
+		Readers: []string{"dana"}, Track: &blobs.TrackInfo{Call: "room", Identity: "hen.1", Media: "audio",
+			Codec: "audio/opus", Started: started, Recording: started}}); err != nil {
+		t.Fatal(err)
+	}
+	env.relay.TellBuffered(recorder.Buffered{Blob: id, Conv: recorder.Conversation{Owner: "hen", Peer: "dana"},
+		Talker: "hen.1", Media: "audio", Codec: "audio/opus", Started: started, Readers: []string{"dana"}})
+	time.Sleep(300 * time.Millisecond)
+	burst := burstID()
+	henSocket.write(t, &pb.Frame{Kind: &pb.Frame_TalkStart{TalkStart: &pb.TalkStart{BurstId: burst, Peer: "dana"}}})
+	k := henSocket.next(t, "talk_kept").GetTalkKept()
+	if k.BlobId != id || k.BurstId != burst {
+		t.Fatalf("the talker's TalkKept once it held the floor: %v", k)
+	}
+	if m, _ := env.relay.Blobs.Get(id); m.Burst != burst {
+		t.Fatalf("the buffer's burst: %q", m.Burst)
 	}
 }

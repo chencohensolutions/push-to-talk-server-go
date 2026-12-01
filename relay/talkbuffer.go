@@ -1,6 +1,8 @@
 package relay
 
 import (
+	"time"
+
 	pb "github.com/chencohensolutions/push-to-talk-server-go/proto/pttv1"
 	"github.com/chencohensolutions/push-to-talk-server-go/push"
 	"github.com/chencohensolutions/push-to-talk-server-go/recorder"
@@ -15,7 +17,13 @@ func (r *Relay) TellBuffered(b recorder.Buffered) {
 	if r.Blobs != nil {
 		r.Blobs.SetBurst(b.Blob, burst)
 	}
-	r.tellTalker(b.Blob, b.Conv.Owner, b.Conv.Peer, b.Conv.Group, b.Media, b.Started.UnixMilli(), burst)
+	if burst == "" {
+		// The first packet reaches the recorder before the talker's phone asks for the floor (it unmutes in the room
+		// first, 2026-12-01: 131 of 133 buffers had no burst id): the talker is told once the floor is known.
+		go r.tellTalkerWhenBurstKnown(b)
+	} else {
+		r.tellTalker(b.Blob, b.Conv.Owner, b.Conv.Peer, b.Conv.Group, b.Media, b.Started.UnixMilli(), burst)
+	}
 	for _, user := range b.Readers {
 		if !r.mayReadBuffer(user, b.Conv.Owner, b.Conv.Group) {
 			continue
@@ -107,4 +115,24 @@ func (r *Relay) tellTalker(blob, talker, peer, group, media string, started int6
 func talkKeptFrame(blob, burst, peer, group, media string, started int64) *pb.Frame {
 	return &pb.Frame{Kind: &pb.Frame_TalkKept{TalkKept: &pb.TalkKept{BlobId: blob, BurstId: burst, Peer: peer, Group: group,
 		Media: media, StartedAt: started}}}
+}
+
+// burstWait is how long the talker's floor is waited for, after its push began, to name the push's burst.
+const burstWait = 6 * time.Second
+
+// tellTalkerWhenBurstKnown waits for the talker to hold the floor (TalkStart comes after the first packet), notes the
+// burst in the buffer's meta (a later TellUnread carries it) and tells the talker. Without a floor in time, the talker
+// isn't told: its phone can't match the push to its message.
+func (r *Relay) tellTalkerWhenBurstKnown(b recorder.Buffered) {
+	deadline := time.Now().Add(burstWait)
+	for time.Now().Before(deadline) {
+		if burst := r.burstOf(b.Conv.Owner, b.Conv.Peer, b.Conv.Group); burst != "" {
+			if r.Blobs != nil {
+				r.Blobs.SetBurst(b.Blob, burst)
+			}
+			r.tellTalker(b.Blob, b.Conv.Owner, b.Conv.Peer, b.Conv.Group, b.Media, b.Started.UnixMilli(), burst)
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }

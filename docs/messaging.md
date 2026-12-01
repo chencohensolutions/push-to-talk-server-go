@@ -518,6 +518,9 @@ it"). Each active device of the talker gets a TalkKept frame (blob id, burst id,
 or video, when it began), live only, and again on connecting for each of the user's own buffers still kept
 (`Blobs.TalkBuffersOf`). A video push makes two buffers (audio and video), so two frames. The phone shows its own push
 as a bubble and takes it back with `deleteTalkBuffer`.
+The recorder starts a buffer at the push's first packet, before the talker's phone asks for the floor (it unmutes in the
+room first), so the burst isn't known yet: the readers are told at once (their phones match the newest push), and the
+talker is told, and the buffer's `burst` noted, as soon as it holds the floor (up to 6 s; none then: not told).
 
 **Keeping.** The buffer goes when every reader has read it to its end, or after livekit.talk_buffer_hours (default
 24). It is not the kept-in-chat copy: each phone keeps a push in its chat (Keep voice / Keep video) from what it played
