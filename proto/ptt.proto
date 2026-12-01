@@ -46,6 +46,9 @@ message Frame {
     // Device to server: whether this device's user can hear talk now (docs/messaging.md, "Can hear"). Sent when it
     // changes; the server shows it to contacts in Presence (hear), unless the user hides it (setHearVisible).
     HearState hear_state = 15;
+    // Server to device: a push of this device's user was kept for members who weren't in the talk room (the sender
+    // sees it as a bubble and can take it back: deleteTalkBuffer). Live only; sent again when the device connects.
+    TalkKept talk_kept = 16;
   }
 }
 
@@ -277,6 +280,20 @@ message BufferedTalk {
   // The talker's burst (its floor) this push belongs to, when one is held: the clip id its "clip start" message
   // names, so the phone plays it as that burst.
   string burst_id = 8;
+}
+
+// To the talker's devices: the push they said was kept by the server's recorder in blob_id for someone away.
+message TalkKept {
+  string blob_id = 1;
+  // The talker's burst (its floor, the clip id) this belongs to; "" when none was held (the phone uses its newest).
+  string burst_id = 2;
+  // The conversation as the talker sees it: the other user, or the group.
+  string peer = 3;
+  string group = 4;
+  // "audio" or "video".
+  string media = 5;
+  // When the push began, Unix milliseconds (the server's clock).
+  int64 started_at = 6;
 }
 
 message TalkState {

@@ -760,6 +760,20 @@ func (s *Store) UnreadTalkBuffers(user string) []Meta {
 	return out
 }
 
+// TalkBuffersOf are the TalkBuffers user's own pushes made that are still kept, oldest first.
+func (s *Store) TalkBuffersOf(user string) []Meta {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Meta
+	for _, m := range s.metas {
+		if m.Kind == TalkBuffer && m.Track != nil && m.Owner == user {
+			out = append(out, *m)
+		}
+	}
+	slices.SortFunc(out, func(a, b Meta) int { return a.Created.Compare(b.Created) })
+	return out
+}
+
 // ExpireTalkBuffers deletes the TalkBuffers made before before (livekit.talk_buffer_hours), and answers how many.
 func (s *Store) ExpireTalkBuffers(before time.Time) int {
 	s.mu.Lock()
