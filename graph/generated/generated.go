@@ -176,7 +176,7 @@ type ComplexityRoot struct {
 		LogCallEvent       func(childComplexity int, call string, peer *string, group *string, event string) int
 		PairingToken       func(childComplexity int) int
 		RecordCall         func(childComplexity int, call string, peer *string, group *string) int
-		RegisterPush       func(childComplexity int, token *string, notificationsEnabled bool) int
+		RegisterPush       func(childComplexity int, token *string, notificationsEnabled bool, apple *model.ApplePush) int
 		RemoveFromGroup    func(childComplexity int, group string, user string) int
 		RenewCertificate   func(childComplexity int, csr string, keyProtection model.KeyProtection) int
 		ReplaceIdentityKey func(childComplexity int, identityKey string) int
@@ -275,6 +275,7 @@ type ComplexityRoot struct {
 
 	ServerInfo struct {
 		API               func(childComplexity int) int
+		ApplePush         func(childComplexity int) int
 		CaCertificate     func(childComplexity int) int
 		DeviceNumber      func(childComplexity int) int
 		Discovery         func(childComplexity int) int
@@ -334,7 +335,7 @@ type MutationResolver interface {
 	Unpair(ctx context.Context, user string) (bool, error)
 	Block(ctx context.Context, user string) (bool, error)
 	Unblock(ctx context.Context, user string) (bool, error)
-	RegisterPush(ctx context.Context, token *string, notificationsEnabled bool) (bool, error)
+	RegisterPush(ctx context.Context, token *string, notificationsEnabled bool, apple *model.ApplePush) (bool, error)
 	SetPresenceVisible(ctx context.Context, visible bool) (bool, error)
 	SetHearVisible(ctx context.Context, visible bool) (bool, error)
 	TalkToken(ctx context.Context, peer *string, group *string) (*model.TalkToken, error)
@@ -994,7 +995,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.ComplexityRoot.Mutation.RegisterPush(childComplexity, args["token"].(*string), args["notificationsEnabled"].(bool)), true
+		return e.ComplexityRoot.Mutation.RegisterPush(childComplexity, args["token"].(*string), args["notificationsEnabled"].(bool), args["apple"].(*model.ApplePush)), true
 	case "Mutation.removeFromGroup":
 		if e.ComplexityRoot.Mutation.RemoveFromGroup == nil {
 			break
@@ -1477,6 +1478,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.ServerInfo.API(childComplexity), true
+	case "ServerInfo.applePush":
+		if e.ComplexityRoot.ServerInfo.ApplePush == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ServerInfo.ApplePush(childComplexity), true
 	case "ServerInfo.caCertificate":
 		if e.ComplexityRoot.ServerInfo.CaCertificate == nil {
 			break
@@ -1633,6 +1640,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 	opCtx := graphql.GetOperationContext(ctx)
 	ec := newExecutionContext(opCtx, e, make(chan graphql.DeferredResult))
 	inputUnmarshalMap := graphql.BuildUnmarshalerMap(
+		ec.unmarshalInputApplePush,
 		ec.unmarshalInputEnrollDeviceInput,
 		ec.unmarshalInputInviteEnrollInput,
 		ec.unmarshalInputPrekeyInput,
@@ -2149,9 +2157,11 @@ extend type Mutation {
   show nothing). Call it after enrolling, whenever FCM gives a new token, and whenever the user or the system turns
   notifications on or off. A null or empty token removes the registration: no more pushes. A token another device
   had registered is taken from it. INVALID_TOKEN for a token over 4096 characters or with spaces or control
-  characters. True when stored.
+  characters. True when stored. An iPhone passes apple: token is then its APNs device token, and the server wakes
+  it through Apple's push service (docs/messaging.md, "Push to iPhones"); INVALID_TOKEN as above for each of its
+  tokens.
   """
-  registerPush(token: String, notificationsEnabled: Boolean!): Boolean!
+  registerPush(token: String, notificationsEnabled: Boolean!, apple: ApplePush): Boolean!
   """
   Shows or hides the caller's user's presence (online now, last seen) from its contacts. Hidden works both ways: a
   user who hides theirs sees nobody's. Visible unless set. Answers the setting now.
@@ -2162,6 +2172,16 @@ extend type Mutation {
   Disturb, in a call). Shown unless set; hidden only one way. Answers the setting now.
   """
   setHearVisible(visible: Boolean!): Boolean!
+}
+
+"What an iPhone registers beside its APNs device token (registerPush)."
+input ApplePush {
+  "The app is a development build: its pushes go through Apple's sandbox."
+  sandbox: Boolean!
+  "Its PushKit (VoIP) token: a call rings while the app is closed. Null: none."
+  voipToken: String
+  "Its PushToTalk channel's token: talk wakes the app while it is closed. Null: none."
+  talkToken: String
 }
 
 extend type Query {
@@ -2187,6 +2207,8 @@ extend type Me {
 extend type ServerInfo {
   "The server can wake phones through FCM (config.json has an fcm service account). Without it, a phone receives only while connected."
   push: Boolean!
+  "The server can wake iPhones through Apple's push service (config.json has an apns key)."
+  applePush: Boolean!
 }
 
 type Presence {
@@ -2845,6 +2867,8 @@ func (ec *executionContext) childFields_ServerInfo(ctx context.Context, field gr
 		return ec.fieldContext_ServerInfo_discovery(ctx, field)
 	case "push":
 		return ec.fieldContext_ServerInfo_push(ctx, field)
+	case "applePush":
+		return ec.fieldContext_ServerInfo_applePush(ctx, field)
 	case "liveTalk":
 		return ec.fieldContext_ServerInfo_liveTalk(ctx, field)
 	case "keepsCalls":
@@ -3312,6 +3336,14 @@ func (ec *executionContext) field_Mutation_registerPush_args(ctx context.Context
 		return nil, err
 	}
 	args["notificationsEnabled"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "apple",
+		func(ctx context.Context, v any) (*model.ApplePush, error) {
+			return ec.unmarshalOApplePush2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐApplePush(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["apple"] = arg2
 	return args, nil
 }
 
@@ -6223,7 +6255,7 @@ func (ec *executionContext) _Mutation_registerPush(ctx context.Context, field gr
 		},
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Mutation().RegisterPush(ctx, fc.Args["token"].(*string), fc.Args["notificationsEnabled"].(bool))
+			return ec.Resolvers.Mutation().RegisterPush(ctx, fc.Args["token"].(*string), fc.Args["notificationsEnabled"].(bool), fc.Args["apple"].(*model.ApplePush))
 		},
 		nil,
 		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
@@ -8322,6 +8354,29 @@ func (ec *executionContext) fieldContext_ServerInfo_push(_ context.Context, fiel
 	return graphql.NewScalarFieldContext("ServerInfo", field, false, false, errors.New("field of type Boolean does not have child fields"))
 }
 
+func (ec *executionContext) _ServerInfo_applePush(ctx context.Context, field graphql.CollectedField, obj *model.ServerInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ServerInfo_applePush(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ApplePush, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ServerInfo_applePush(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ServerInfo", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
 func (ec *executionContext) _ServerInfo_liveTalk(ctx context.Context, field graphql.CollectedField, obj *model.ServerInfo) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -9794,6 +9849,50 @@ func (ec *executionContext) fieldContext___Type_isOneOf(_ context.Context, field
 // endregion **************************** field.gotpl *****************************
 
 // region    **************************** input.gotpl *****************************
+
+func (ec *executionContext) unmarshalInputApplePush(ctx context.Context, obj any) (model.ApplePush, error) {
+	var it model.ApplePush
+	if obj == nil {
+		return it, nil
+	}
+
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"sandbox", "voipToken", "talkToken"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "sandbox":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("sandbox"))
+			data, err := ec.unmarshalNBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Sandbox = data
+		case "voipToken":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("voipToken"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.VoipToken = data
+		case "talkToken":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("talkToken"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.TalkToken = data
+		}
+	}
+	return it, nil
+}
 
 func (ec *executionContext) unmarshalInputEnrollDeviceInput(ctx context.Context, obj any) (model.EnrollDeviceInput, error) {
 	var it model.EnrollDeviceInput
@@ -12235,6 +12334,11 @@ func (ec *executionContext) _ServerInfo(ctx context.Context, sel ast.SelectionSe
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "applePush":
+			out.Values[i] = ec._ServerInfo_applePush(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "liveTalk":
 			out.Values[i] = ec._ServerInfo_liveTalk(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -13597,6 +13701,14 @@ func (ec *executionContext) marshalOAppRelease2ᚖgithubᚗcomᚋchencohensoluti
 		return graphql.Null
 	}
 	return ec._AppRelease(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalOApplePush2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐApplePush(ctx context.Context, v any) (*model.ApplePush, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := ec.unmarshalInputApplePush(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
 }
 
 func (ec *executionContext) unmarshalOBoolean2bool(ctx context.Context, v any) (bool, error) {

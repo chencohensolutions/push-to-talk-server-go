@@ -11,9 +11,11 @@ extend type Mutation {
   show nothing). Call it after enrolling, whenever FCM gives a new token, and whenever the user or the system turns
   notifications on or off. A null or empty token removes the registration: no more pushes. A token another device
   had registered is taken from it. INVALID_TOKEN for a token over 4096 characters or with spaces or control
-  characters. True when stored.
+  characters. True when stored. An iPhone passes apple: token is then its APNs device token, and the server wakes
+  it through Apple's push service (docs/messaging.md, "Push to iPhones"); INVALID_TOKEN as above for each of its
+  tokens.
   """
-  registerPush(token: String, notificationsEnabled: Boolean!): Boolean!
+  registerPush(token: String, notificationsEnabled: Boolean!, apple: ApplePush): Boolean!
   """
   Shows or hides the caller's user's presence (online now, last seen) from its contacts. Hidden works both ways: a
   user who hides theirs sees nobody's. Visible unless set. Answers the setting now.
@@ -24,6 +26,16 @@ extend type Mutation {
   Disturb, in a call). Shown unless set; hidden only one way. Answers the setting now.
   """
   setHearVisible(visible: Boolean!): Boolean!
+}
+
+"What an iPhone registers beside its APNs device token (registerPush)."
+input ApplePush {
+  "The app is a development build: its pushes go through Apple's sandbox."
+  sandbox: Boolean!
+  "Its PushKit (VoIP) token: a call rings while the app is closed. Null: none."
+  voipToken: String
+  "Its PushToTalk channel's token: talk wakes the app while it is closed. Null: none."
+  talkToken: String
 }
 
 extend type Query {
@@ -49,6 +61,8 @@ extend type Me {
 extend type ServerInfo {
   "The server can wake phones through FCM (config.json has an fcm service account). Without it, a phone receives only while connected."
   push: Boolean!
+  "The server can wake iPhones through Apple's push service (config.json has an apns key)."
+  applePush: Boolean!
 }
 
 type Presence {

@@ -7,13 +7,13 @@ package resolver
 
 import (
 	"context"
-	"unicode"
 
+	"github.com/chencohensolutions/push-to-talk-server-go/enroll"
 	"github.com/chencohensolutions/push-to-talk-server-go/graph/model"
 )
 
 // RegisterPush is the resolver for the registerPush field.
-func (r *mutationResolver) RegisterPush(ctx context.Context, token *string, notificationsEnabled bool) (bool, error) {
+func (r *mutationResolver) RegisterPush(ctx context.Context, token *string, notificationsEnabled bool, apple *model.ApplePush) (bool, error) {
 	caller, err := r.caller(ctx)
 	if err != nil {
 		return false, err
@@ -22,15 +22,26 @@ func (r *mutationResolver) RegisterPush(ctx context.Context, token *string, noti
 	if token != nil {
 		text = *token
 	}
-	if len(text) > maxPushToken {
-		return false, coded(CodeInvalidToken, "an FCM token is at most %d characters", maxPushToken)
+	if err := checkPushToken(text); err != nil {
+		return false, err
 	}
-	for _, c := range text {
-		if unicode.IsSpace(c) || unicode.IsControl(c) || c > unicode.MaxASCII {
-			return false, coded(CodeInvalidToken, "an FCM token has no spaces, control or non-ASCII characters")
+	var push *enroll.ApplePush
+	if apple != nil {
+		push = &enroll.ApplePush{Sandbox: apple.Sandbox}
+		if apple.VoipToken != nil {
+			push.VoIPToken = *apple.VoipToken
+		}
+		if apple.TalkToken != nil {
+			push.TalkToken = *apple.TalkToken
+		}
+		if err := checkPushToken(push.VoIPToken); err != nil {
+			return false, err
+		}
+		if err := checkPushToken(push.TalkToken); err != nil {
+			return false, err
 		}
 	}
-	if err := r.Enrollment.Registry.SetPush(caller.User, caller.Number, text, notificationsEnabled); err != nil {
+	if err := r.Enrollment.Registry.SetPush(caller.User, caller.Number, text, notificationsEnabled, push); err != nil {
 		return false, err
 	}
 	return true, nil

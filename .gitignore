@@ -52,6 +52,8 @@ gmail.token
 smtp.password
 # The FCM service-account key (docs/install.md, "Push"): a secret
 *-firebase-adminsdk-*.json
+AuthKey_*.p8
+*.p8
 /blobs/*
 !/blobs/*.go
 livekit.keys

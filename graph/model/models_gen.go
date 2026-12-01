@@ -46,6 +46,16 @@ type AppRelease struct {
 	PublishedAt time.Time `json:"publishedAt"`
 }
 
+// What an iPhone registers beside its APNs device token (registerPush).
+type ApplePush struct {
+	// The app is a development build: its pushes go through Apple's sandbox.
+	Sandbox bool `json:"sandbox"`
+	// Its PushKit (VoIP) token: a call rings while the app is closed. Null: none.
+	VoipToken *string `json:"voipToken,omitempty"`
+	// Its PushToTalk channel's token: talk wakes the app while it is closed. Null: none.
+	TalkToken *string `json:"talkToken,omitempty"`
+}
+
 type CallRecording struct {
 	Call string `json:"call"`
 	// The server is keeping the call now.
@@ -358,6 +368,8 @@ type ServerInfo struct {
 	Discovery *ServerDiscovery `json:"discovery,omitempty"`
 	// The server can wake phones through FCM (config.json has an fcm service account). Without it, a phone receives only while connected.
 	Push bool `json:"push"`
+	// The server can wake iPhones through Apple's push service (config.json has an apns key).
+	ApplePush bool `json:"applePush"`
 	// The server has the live talk path (LiveKit): talkToken works.
 	LiveTalk bool `json:"liveTalk"`
 	// The server can keep calls (livekit.keep_calls): the call screen offers Record.

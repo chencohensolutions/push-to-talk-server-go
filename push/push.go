@@ -1,6 +1,6 @@
-// Package push wakes devices that have no open /ws through Firebase Cloud Messaging: a data-only message holding
-// only the kind of wake-up, debounced per device, high priority only where it ends in a notification. See
-// docs/messaging.md, "Push".
+// Package push wakes devices that have no open /ws: Android phones through Firebase Cloud Messaging (a data-only
+// message holding only the kind of wake-up, high priority only where it ends in a notification), iPhones through
+// Apple's push service (apns.go), debounced per device. See docs/messaging.md, "Push" and "Push to iPhones".
 package push
 
 import (
@@ -73,6 +73,14 @@ type Sender interface {
 	Send(ctx context.Context, token string, m Wake) error
 }
 
+// AppleSender sends one wake-up to an iPhone through Apple's push service (APNs, or a fake in tests).
+type AppleSender interface {
+	SendApple(ctx context.Context, target enroll.Device, m Wake) error
+}
+
+// errNoService is a device whose push service isn't set up on this server (an iPhone without apns in config.json).
+var errNoService = errors.New("its push service isn't set up on this server")
+
 const (
 	// DefaultWindow is how long after a push to a device further envelopes wait for the next one.
 	DefaultWindow = 3 * time.Second
@@ -81,9 +89,11 @@ const (
 	retryAfter = 2 * time.Second
 )
 
-// Pusher sends the pushes of one server. A nil Pusher, or one without a Sender, sends nothing.
+// Pusher sends the pushes of one server. A nil Pusher, or one without a Sender or an Apple sender, sends nothing.
 type Pusher struct {
-	Sender   Sender
+	Sender Sender
+	// Apple sends to iPhones (nil: iPhones get no pushes).
+	Apple    AppleSender
 	Registry *enroll.Registry
 	// Connected says whether a device has /ws open now: it gets no push.
 	Connected func(store.Device) bool
@@ -110,7 +120,37 @@ func New(sender Sender, registry *enroll.Registry, connected func(store.Device) 
 }
 
 // On says whether the pusher sends anything.
-func (p *Pusher) On() bool { return p != nil && p.Sender != nil }
+func (p *Pusher) On() bool { return p != nil && (p.Sender != nil || p.Apple != nil) }
+
+// AppleOn says whether the pusher reaches iPhones.
+func (p *Pusher) AppleOn() bool { return p != nil && p.Apple != nil }
+
+// deliver sends m to target through its own push service.
+func (p *Pusher) deliver(ctx context.Context, target enroll.Device, m Wake) error {
+	if target.Apple {
+		if p.Apple == nil {
+			return errNoService
+		}
+		return p.Apple.SendApple(ctx, target, m)
+	}
+	if p.Sender == nil {
+		return errNoService
+	}
+	return p.Sender.Send(ctx, target.FCMToken, m)
+}
+
+// dropGone drops the token err says is gone: an iPhone's may be only its VoIP or push-to-talk token.
+func (p *Pusher) dropGone(target enroll.Device, err error) {
+	token := target.FCMToken
+	var gone UnregisteredError
+	if errors.As(err, &gone) && gone.Token != "" {
+		token = gone.Token
+	}
+	if _, err := p.Registry.DropPushToken(token); err != nil {
+		log.Printf("Push to device %d of %s: dropping its token: %v", target.DeviceNumber, target.User, err)
+	}
+	log.Printf("Push to device %d of %s: a push token of it is gone, dropped", target.DeviceNumber, target.User)
+}
 
 // Queued says that an envelope worth kind was queued for d, which has no /ws open. The first push for a device goes
 // at once; what comes within the window after it becomes one more push of the most urgent kind, at its end.
@@ -170,8 +210,8 @@ func (p *Pusher) send(d store.Device, kind Kind) {
 	p.push(d, kind)
 }
 
-// push sends kind to d's registered token, trying again after a passing failure, and drops a token FCM says is
-// gone.
+// push sends kind to d's registered token, trying again after a passing failure, and drops a token FCM or APNs
+// says is gone.
 func (p *Pusher) push(d store.Device, kind Kind) {
 	target, ok := p.Registry.PushTarget(d.User, d.Number, p.Now())
 	if !ok {
@@ -181,16 +221,13 @@ func (p *Pusher) push(d store.Device, kind Kind) {
 	wait := p.RetryAfter
 	for attempt := 1; ; attempt++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		err := p.Sender.Send(ctx, target.FCMToken, m)
+		err := p.deliver(ctx, target, m)
 		cancel()
 		switch {
-		case err == nil:
+		case err == nil, errors.Is(err, errNoService):
 			return
 		case errors.Is(err, ErrUnregistered):
-			if _, err := p.Registry.DropPushToken(target.FCMToken); err != nil {
-				log.Printf("Push to device %d of %s: dropping its token: %v", d.Number, d.User, err)
-			}
-			log.Printf("Push to device %d of %s: its FCM token is gone, dropped", d.Number, d.User)
+			p.dropGone(target, err)
 			return
 		}
 		var retry RetryError
@@ -231,13 +268,11 @@ func (p *Pusher) AppUpdate() int {
 	go func() {
 		for _, t := range targets {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			err := p.Sender.Send(ctx, t.FCMToken, m)
+			err := p.deliver(ctx, t, m)
 			cancel()
 			if errors.Is(err, ErrUnregistered) {
-				if _, err := p.Registry.DropPushToken(t.FCMToken); err != nil {
-					log.Printf("Push to device %d of %s: dropping its token: %v", t.DeviceNumber, t.User, err)
-				}
-			} else if err != nil {
+				p.dropGone(t, err)
+			} else if err != nil && !errors.Is(err, errNoService) {
 				log.Printf("Push (app_update) to device %d of %s: %v", t.DeviceNumber, t.User, err)
 			}
 		}

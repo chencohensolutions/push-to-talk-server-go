@@ -126,6 +126,38 @@ the server folder and name it in `config.json`:
   doesn't turn push off unnoticed.
 - `fcm.endpoint` (default `https://fcm.googleapis.com`) is for tests.
 
+## Push to iPhones (APNs)
+
+iPhones that aren't connected are woken through Apple's push service (docs/messaging.md, "Push to iPhones"). It
+needs a paid Apple Developer account and its **APNs key**:
+
+1. In the Apple Developer account: Certificates, Identifiers & Profiles › Keys › **+**, name it (e.g. "Talk push"),
+   tick **Apple Push Notifications service (APNs)**, Continue, Register. Download the `AuthKey_<KEYID>.p8` file: Apple
+   lets you download it **once**. Note its **Key ID** (10 characters, on the key's page) and the account's **Team ID**
+   (Membership, 10 characters).
+2. Put the `.p8` file in the server folder and name it in `config.json`:
+
+```jsonc
+  "apns": {
+    "key_file": "AuthKey_ABC123DEFG.p8",
+    "key_id": "ABC123DEFG",
+    "team_id": "TEAM123456"
+    // "bundle_id": "com.chencohen.ptt"   optional: the app's bundle id, the pushes' topic
+  }
+```
+
+- **The key is a secret.** Anyone with it can send pushes to every iPhone of the account's apps. Keep it only in the
+  server folder, never in git: `.gitignore` leaves out `AuthKey_*.p8`. If it leaks, revoke it on the same Keys page and
+  make a new one. One key serves every app of the account and both of Apple's services (production and sandbox).
+- The server signs a provider token with the key itself (an ES256 JWT, renewed every 45 minutes, standard library
+  only) and sends over HTTP/2 to `https://api.push.apple.com` (App Store and TestFlight builds) or
+  `https://api.sandbox.push.apple.com` (development builds: each iPhone says which its build is). It needs outbound
+  HTTPS to those two; nothing comes in. It runs the same on Windows: no Mac or Apple software on the server.
+- Without `apns` the server says so at start ("Push to iPhones: off"); iPhones then receive only while connected,
+  and `serverInfo.applePush` is false. Android phones are unaffected (they use `fcm`). A key that can't be read, or
+  a Key ID or Team ID that isn't 10 characters, stops the server at start.
+- `apns.endpoint` and `apns.sandbox_endpoint` are for tests.
+
 ## LiveKit
 
 The live talk path (phase 5b, docs/messaging.md "Live talk") runs a stock **livekit-server** beside ptt-server: one

@@ -189,6 +189,10 @@ func (s *Service) Renew(serial string, csrDER []byte, keyProtection string) (Enr
 		DeviceNumber:         old.DeviceNumber,
 		FCMToken:             old.FCMToken,
 		NotificationsEnabled: old.NotificationsEnabled,
+		Apple:                old.Apple,
+		APNSSandbox:          old.APNSSandbox,
+		VoIPToken:            old.VoIPToken,
+		TalkToken:            old.TalkToken,
 	})
 	if err != nil {
 		return Enrolled{}, "", err

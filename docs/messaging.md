@@ -269,6 +269,32 @@ collapse keys do the rest on the phone's side: ten pending `message` wake-ups ar
 or a `5xx` is tried twice more, a few seconds apart; other failures are logged and dropped (the envelope stays
 queued, and the next push or the next connection gets it).
 
+## Push to iPhones
+
+An iPhone registers with `registerPush(token, notificationsEnabled, apple: {sandbox, voipToken, talkToken})`: `token`
+is its APNs device token, `sandbox` says its build is a development one (its pushes go through Apple's sandbox),
+`voipToken` is its PushKit token and `talkToken` its PushToTalk channel's token, each optional. They are kept in the
+device registry beside the FCM fields (`apple`, `apns_sandbox`, `voip_token`, `talk_token` in `devices.json`; the
+device token in `fcm_token`), kept by a renewal and cleared by revoking or by registering again. Registering without
+`apple` makes the device an FCM one again. Each token is checked as an FCM token is (INVALID_TOKEN).
+
+The same kinds, debounce and retries as FCM; what differs is how each kind goes to Apple (`push/apns.go`). The push
+still carries only `{"kind": …}`: a message's words are fetched and decrypted on the phone.
+
+| kind | to | `apns-push-type` | topic | priority | what the phone does |
+|---|---|---|---|---|---|
+| `message`, with notifications on | the device token | `alert`, `mutable-content: 1`, loc-key `ios_push_message` | the bundle id | 10 | its notification service extension fetches and decrypts the message and shows it in the alert's place |
+| `call`, with a VoIP token | `voip_token` | `voip` | `<bundle>.voip` | 10 | PushKit wakes the app, which reports the call to CallKit |
+| `talk`, with a push-to-talk token | `talk_token` | `pushtotalk` | `<bundle>.voip-ptt` | 10 | the PushToTalk framework wakes the app to play the burst |
+| `call` and `talk` without their token, with notifications on | the device token | `alert` (loc-key `ios_push_call` / `ios_push_talk`) | the bundle id | 10 | as a message |
+| everything else (`sync`, a message without notifications, `warm`, `media`, `app_update`) | the device token | `background`, `content-available: 1` | the bundle id | 5 (Apple's rule for background pushes) | iOS may hold it back or merge it; the app connects when woken |
+
+`apns-expiration` is the kind's TTL (as FCM's `ttl`), and `apns-collapse-id` the kind, as FCM's collapse key. A token
+Apple answers as gone (410, or `BadDeviceToken`, `Unregistered`, `DeviceTokenNotForTopic`) is dropped: a VoIP or
+push-to-talk token alone, the device token with the rest of the registration. An expired provider token is made
+anew once; `429` and `5xx` are tried again as for FCM. Without `apns` in config.json an iPhone's registration is kept
+but nothing is sent to it (docs/install.md, "Push to iPhones").
+
 ## Presence
 
 A small "who is connected" signal, only between contacts (paired, neither blocked the other):

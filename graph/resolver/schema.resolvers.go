@@ -122,6 +122,7 @@ func (r *queryResolver) ServerInfo(ctx context.Context) (*model.ServerInfo, erro
 		DeviceNumber:      r.device(ctx).DeviceNumber,
 		Discovery:         found,
 		Push:              r.Relay != nil && r.Relay.Push.On(),
+		ApplePush:         r.Relay != nil && r.Relay.Push.AppleOn(),
 		LiveTalk:          r.LiveKeys != nil,
 		KeepsCalls:        r.Recorder != nil,
 	}, nil

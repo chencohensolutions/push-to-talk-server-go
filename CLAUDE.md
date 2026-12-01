@@ -79,7 +79,7 @@ bin/protoc --plugin=protoc-gen-go=bin/protoc-gen-go --go_out=. \
 - The admin commands read `config.json` and `admin.token` in the current folder (or beside the program), so run them
   from the server folder.
 - `config.json`, `certs/`, `users.json`, `devices.json`, `devices.revoked.json`, `pairs.json`, `groups.json`, `blobs/`, `livekit.yaml`, `livekit.keys`, `invites.json`, `app-release.json`,
-  `ptt.db`, `admin.token`, `gmail-client.json`, `gmail.token` and the FCM service-account key (`*-firebase-adminsdk-*.json`) are gitignored local state.
+  `ptt.db`, `admin.token`, `gmail-client.json`, `gmail.token`, the FCM service-account key (`*-firebase-adminsdk-*.json`) and the APNs key (`AuthKey_*.p8`) are gitignored local state.
   `config.example.json` shows the shape. A second server for testing runs from its own folder with its own `port`
   and `admin_addr`, and `"port_mapping": false` so it leaves the router to the real one (docs/install.md).
 - **After changing the public schema or `proto/ptt.proto`**, the client must get the copy: in `../push-to-talk-kmp`
@@ -133,8 +133,10 @@ fields); introspection is blocked too. Resolvers get the user with `auth.FromCon
 - `relay`: who may reach whom, the Send checks (`route`; `Send` routes, then pushes; `groups.go`, the group Send and `GROUP_CHANGED`; `talk.go`, the floors and bursts; `blob.go`, `/blob`; `live.go`, rooms), the active devices, `/ws`
   (`ServeHTTP`, github.com/coder/websocket), presence (`presence.go`: online users, last seen, the Presence frames),
   `Revoked` (closes sockets, drops keys and queues) and the hourly `Sweep`.
-- `push`: FCM's HTTP v1 API (`fcm.go`: the service account, the RS256 JWT sign-in, standard library only) and the
-  `Pusher` (the kinds, priorities and TTLs, the per-device debounce, retries, dropping gone tokens).
+- `push`: FCM's HTTP v1 API (`fcm.go`: the service account, the RS256 JWT sign-in, standard library only), Apple's
+  push service for iPhones (`apns.go`: the .p8 key, the ES256 provider token, HTTP/2; alert, background, VoIP and
+  push-to-talk pushes) and the `Pusher` (the kinds, priorities and TTLs, the per-device debounce, retries, dropping
+  gone tokens, each device through its own service).
 - `proto`: `ptt.proto` and its generated Go code in `proto/pttv1` (google.golang.org/protobuf).
 - `apprelease`: follows the app's GitHub releases hourly (`app_releases`, `app-release.json`), answers `appRelease`
   and has the `Pusher` send `app_update` to every phone for a new one (or on `ptt-server app-update --push`) (docs/install.md, "App updates").
@@ -147,7 +149,8 @@ fields); introspection is blocked too. Resolvers get the user with `auth.FromCon
   through the same calls a phone and the commands make. New features get a test there, not only unit tests.
   `serve_messaging_test.go` adds `phone`, `uploadKeys`, `socket` (a device's `/ws`, frames kept until asked for)
   and `pair` (the QR code flow); `serve_push_test.go` adds `fakeFCM` (Google's token endpoint and FCM, checking the
-  JWT) and `newPushEnv`.
+  JWT) and `newPushEnv`; `serve_apns_test.go` adds `fakeAPNs` (HTTP/2, checking the ES256 provider token) and
+  `newApplePushEnv`.
 - The server never holds plaintext or a private key: what a device sends is ciphertext, and keys are public halves
   checked for size only. Anything new that routes must go through `relay.Relay.Send`'s rules.
 - Every security property Journal has stays: rate limits, hashed codes, deny by default, `enrolled_only`, the revoked

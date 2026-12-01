@@ -75,6 +75,8 @@ type AppConfig struct {
 	// Waking phones through Firebase Cloud Messaging (docs/messaging.md, "Push"). Without it the server sends no
 	// pushes: phones receive only while connected.
 	FCM *FCMConfig `json:"fcm,omitempty"`
+	// Apple's push service for iPhones (docs/install.md, "Push to iPhones"); without it iPhones get no pushes.
+	APNS *APNSConfig `json:"apns,omitempty"`
 	// The live talk path (phase 5b): a LiveKit server beside this one (docs/install.md, "LiveKit"). Without it,
 	// talkToken answers LIVE_OFF and talk goes by the clip path only.
 	LiveKit *LiveKitConfig `json:"livekit,omitempty"`
@@ -145,6 +147,27 @@ type FCMConfig struct {
 	Endpoint string `json:"endpoint,omitempty"`
 }
 
+// APNSConfig is how the server reaches Apple's push service (APNs) for the iPhone app, with token-based
+// authentication: a .p8 key made in the Apple Developer account (Certificates, Identifiers & Profiles › Keys, with
+// Apple Push Notifications service), its Key ID and the account's Team ID (docs/install.md, "Push to iPhones").
+type APNSConfig struct {
+	// The .p8 key file. A secret: it can send pushes to every iPhone of the app.
+	KeyFile string `json:"key_file"`
+	// The key's 10-character Key ID, and the developer account's 10-character Team ID.
+	KeyID  string `json:"key_id"`
+	TeamID string `json:"team_id"`
+	// The app's bundle id, default com.chencohen.ptt: the topic of its pushes (VoIP pushes add ".voip", push-to-talk
+	// ones ".voip-ptt").
+	BundleID string `json:"bundle_id,omitempty"`
+	// Apple's addresses: default https://api.push.apple.com, and https://api.sandbox.push.apple.com for development
+	// builds (each phone says which its build uses). Others for tests.
+	Endpoint        string `json:"endpoint,omitempty"`
+	SandboxEndpoint string `json:"sandbox_endpoint,omitempty"`
+}
+
+// DefaultBundleID is the iPhone app's bundle id.
+const DefaultBundleID = "com.chencohen.ptt"
+
 const (
 	DefaultPort           = "56400"
 	DefaultUsersFile      = "users.json"
@@ -177,6 +200,9 @@ func (c AppConfig) AppReleasesOn() bool { return c.AppReleases != "none" }
 
 // PushOn says whether config.json names an FCM service account.
 func (c AppConfig) PushOn() bool { return c.FCM != nil && c.FCM.ServiceAccountFile != "" }
+
+// ApplePushOn says whether config.json names an APNs key.
+func (c AppConfig) ApplePushOn() bool { return c.APNS != nil && c.APNS.KeyFile != "" }
 
 // PortMappingOn says whether the server asks the router to forward its port: on unless "port_mapping": false.
 func (c AppConfig) PortMappingOn() bool { return c.PortMapping == nil || *c.PortMapping }

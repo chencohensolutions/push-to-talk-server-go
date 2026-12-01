@@ -37,6 +37,13 @@ type Device struct {
 	// revoking clears them, and a token FCM answers as gone is dropped.
 	FCMToken             string `json:"fcm_token,omitempty"`
 	NotificationsEnabled bool   `json:"notifications_enabled,omitempty"`
+	// An iPhone (registerPush with apple): FCMToken holds its APNs device token instead, sent through Apple's push
+	// service, from the sandbox when its build is a development one. VoIPToken is its PushKit token (calls ring while
+	// the app is closed) and TalkToken its PushToTalk channel's (talk while the app is closed); each may be empty.
+	Apple       bool   `json:"apple,omitempty"`
+	APNSSandbox bool   `json:"apns_sandbox,omitempty"`
+	VoIPToken   string `json:"voip_token,omitempty"`
+	TalkToken   string `json:"talk_token,omitempty"`
 	// When the device last reached the server with this certificate (a request or its /ws closing), to the minute:
 	// what Your devices shows (OwnDevice.lastSeenAt). Nil when it never did since this was kept (2026-11-22).
 	LastSeenAt *time.Time `json:"last_seen_at,omitempty"`
@@ -209,7 +216,7 @@ func (r *Registry) Revoke(serial string, at time.Time) (Device, error) {
 		if r.devices[i].RevokedAt == nil {
 			previous := r.devices[i]
 			r.devices[i].RevokedAt = &at
-			r.devices[i].FCMToken, r.devices[i].NotificationsEnabled = "", false
+			r.devices[i].clearPush()
 			if err := r.save(); err != nil {
 				r.devices[i] = previous
 				return Device{}, err
@@ -261,7 +268,7 @@ func (r *Registry) revokeWhere(at time.Time, match func(Device) bool) error {
 	for i := range r.devices {
 		if match(r.devices[i]) && r.devices[i].RevokedAt == nil {
 			r.devices[i].RevokedAt = &at
-			r.devices[i].FCMToken, r.devices[i].NotificationsEnabled = "", false
+			r.devices[i].clearPush()
 			changed = true
 		}
 	}
@@ -340,10 +347,24 @@ func (r *Registry) UseRenewal(serial string, at time.Time) (string, error) {
 	return from, nil
 }
 
-// SetPush records the FCM token of device number of user (every certificate of it not revoked: a renewal in flight
-// too), and whether it shows notifications; an empty token removes it. Another device that had the same token loses
-// it: a token is one app install, so that device is gone or was enrolled again.
-func (r *Registry) SetPush(user string, number int, token string, notifications bool) error {
+// ApplePush is what an iPhone registers beside its APNs device token (registerPush's apple).
+type ApplePush struct {
+	Sandbox   bool
+	VoIPToken string
+	TalkToken string
+}
+
+// clearPush removes every push registration of d.
+func (d *Device) clearPush() {
+	d.FCMToken, d.NotificationsEnabled = "", false
+	d.Apple, d.APNSSandbox, d.VoIPToken, d.TalkToken = false, false, "", ""
+}
+
+// SetPush records the push token of device number of user (every certificate of it not revoked: a renewal in flight
+// too), and whether it shows notifications; an empty token removes it. token is an FCM registration token, or with
+// apple an iPhone's APNs device token and its other tokens. Another device that had the same token loses it: a token
+// is one app install, so that device is gone or was enrolled again.
+func (r *Registry) SetPush(user string, number int, token string, notifications bool, apple *ApplePush) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	previous := append([]Device(nil), r.devices...)
@@ -356,9 +377,16 @@ func (r *Registry) SetPush(user string, number int, token string, notifications 
 				continue
 			}
 			found = true
-			d.FCMToken, d.NotificationsEnabled = token, notifications && token != ""
+			d.clearPush()
+			if token == "" {
+				continue
+			}
+			d.FCMToken, d.NotificationsEnabled = token, notifications
+			if apple != nil {
+				d.Apple, d.APNSSandbox, d.VoIPToken, d.TalkToken = true, apple.Sandbox, apple.VoIPToken, apple.TalkToken
+			}
 		case token != "" && d.FCMToken == token:
-			d.FCMToken, d.NotificationsEnabled = "", false
+			d.clearPush()
 		}
 	}
 	if !found {
@@ -371,7 +399,8 @@ func (r *Registry) SetPush(user string, number int, token string, notifications 
 	return nil
 }
 
-// DropPushToken removes token from the device that has it, after FCM answered that it is gone. It reports whether a
+// DropPushToken removes token from the device that has it, after FCM or APNs answered that it is gone (a VoIP or
+// push-to-talk token only that one). It reports whether a
 // device had it.
 func (r *Registry) DropPushToken(token string) (bool, error) {
 	if token == "" {
@@ -382,8 +411,17 @@ func (r *Registry) DropPushToken(token string) (bool, error) {
 	previous := append([]Device(nil), r.devices...)
 	dropped := false
 	for i := range r.devices {
-		if r.devices[i].FCMToken == token {
-			r.devices[i].FCMToken, r.devices[i].NotificationsEnabled = "", false
+		d := &r.devices[i]
+		switch token {
+		case d.FCMToken:
+			d.clearPush()
+			dropped = true
+		case d.VoIPToken:
+			// Only the VoIP registration is gone: messages still reach the phone.
+			d.VoIPToken = ""
+			dropped = true
+		case d.TalkToken:
+			d.TalkToken = ""
 			dropped = true
 		}
 	}
