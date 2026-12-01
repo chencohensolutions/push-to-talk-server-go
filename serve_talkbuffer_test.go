@@ -126,3 +126,32 @@ func TestTheTalkerIsToldWithTheBurstOnceItHoldsTheFloor(t *testing.T) {
 		t.Fatalf("the buffer's burst: %q", m.Burst)
 	}
 }
+
+// A floor still held by the push before (back to back) is not the next push's burst.
+func TestAFloorNamingAnEarlierPushIsNotTheNextPushsBurst(t *testing.T) {
+	env := newTestEnv(t)
+	env.addUsers(t, "hen", "dana")
+	hen, dana := env.phone(t, "hen"), env.phone(t, "dana")
+	env.uploadKeys(t, hen, ecKey())
+	env.uploadKeys(t, dana, ecKey())
+	henSocket := env.socket(t, hen)
+	env.pair(t, dana, []store.Device{dev(dana)}, hen, henSocket)
+	floor := burstID()
+	henSocket.talk(t, floor, "dana", "")
+	earlier := time.Now().Add(-time.Minute).UTC()
+	now := time.Now().UTC()
+	for id, at := range map[string]time.Time{burstID(): earlier} {
+		if err := env.relay.Blobs.Create(blobs.Meta{ID: id, Kind: blobs.TalkBuffer, Owner: "hen", Peer: "dana", Burst: floor,
+			Readers: []string{"dana"}, Track: &blobs.TrackInfo{Call: "room", Identity: "hen.1", Media: "audio", Started: at, Recording: at}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := burstID()
+	if err := env.relay.Blobs.Create(blobs.Meta{ID: id, Kind: blobs.TalkBuffer, Owner: "hen", Peer: "dana",
+		Readers: []string{"dana"}, Track: &blobs.TrackInfo{Call: "room", Identity: "hen.1", Media: "audio", Started: now, Recording: now}}); err != nil {
+		t.Fatal(err)
+	}
+	if !env.relay.BurstTaken(recorder.Buffered{Blob: id, Conv: recorder.Conversation{Owner: "hen", Peer: "dana"}, Started: now}, floor) {
+		t.Fatal("a floor naming a push a minute earlier was taken for this one's")
+	}
+}

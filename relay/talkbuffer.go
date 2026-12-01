@@ -126,7 +126,7 @@ const burstWait = 6 * time.Second
 func (r *Relay) tellTalkerWhenBurstKnown(b recorder.Buffered) {
 	deadline := time.Now().Add(burstWait)
 	for time.Now().Before(deadline) {
-		if burst := r.burstOf(b.Conv.Owner, b.Conv.Peer, b.Conv.Group); burst != "" {
+		if burst := r.burstOf(b.Conv.Owner, b.Conv.Peer, b.Conv.Group); burst != "" && !r.BurstTaken(b, burst) {
 			if r.Blobs != nil {
 				r.Blobs.SetBurst(b.Blob, burst)
 			}
@@ -135,4 +135,21 @@ func (r *Relay) tellTalkerWhenBurstKnown(b recorder.Buffered) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+// BurstTaken: burst already names an earlier push of the talker's (a buffer begun more than 3 s from b's), so it is the
+// floor of that push still being let go, not b's: a push of two media (audio and video) shares its burst.
+func (r *Relay) BurstTaken(b recorder.Buffered, burst string) bool {
+	if r.Blobs == nil {
+		return false
+	}
+	for _, m := range r.Blobs.TalkBuffersOf(b.Conv.Owner) {
+		if m.ID != b.Blob && m.Burst == burst && m.Track != nil {
+			d := m.Track.Started.Sub(b.Started)
+			if d < -3*time.Second || d > 3*time.Second {
+				return true
+			}
+		}
+	}
+	return false
 }
