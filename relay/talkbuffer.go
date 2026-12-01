@@ -14,6 +14,10 @@ import (
 // talker, are not told. A device away now is told again when it connects (TellUnread).
 func (r *Relay) TellBuffered(b recorder.Buffered) {
 	burst := r.burstOf(b.Conv.Owner, b.Conv.Peer, b.Conv.Group)
+	if burst != "" && r.BurstTaken(b, burst) {
+		// The floor of the push before, still being let go: not this push's.
+		burst = ""
+	}
 	if r.Blobs != nil {
 		r.Blobs.SetBurst(b.Blob, burst)
 	}

@@ -155,3 +155,42 @@ func TestAFloorNamingAnEarlierPushIsNotTheNextPushsBurst(t *testing.T) {
 		t.Fatal("a floor naming a push a minute earlier was taken for this one's")
 	}
 }
+
+// Back to back: the next push starts while the earlier one's floor is still held. Its buffer isn't given that burst;
+// the talker is told with the new push's own floor once it comes.
+func TestBackToBackPushesEachGetTheirOwnBurst(t *testing.T) {
+	env := newTestEnv(t)
+	env.addUsers(t, "hen", "dana")
+	hen, dana := env.phone(t, "hen"), env.phone(t, "dana")
+	env.uploadKeys(t, hen, ecKey())
+	env.uploadKeys(t, dana, ecKey())
+	henSocket := env.socket(t, hen)
+	env.pair(t, dana, []store.Device{dev(dana)}, hen, henSocket)
+	first := burstID()
+	henSocket.talk(t, first, "dana", "")
+	earlier := time.Now().Add(-time.Minute).UTC()
+	if err := env.relay.Blobs.Create(blobs.Meta{ID: burstID(), Kind: blobs.TalkBuffer, Owner: "hen", Peer: "dana", Burst: first,
+		Readers: []string{"dana"}, Track: &blobs.TrackInfo{Call: "room", Identity: "hen.1", Media: "audio", Started: earlier, Recording: earlier}}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	id := burstID()
+	if err := env.relay.Blobs.Create(blobs.Meta{ID: id, Kind: blobs.TalkBuffer, Owner: "hen", Peer: "dana",
+		Readers: []string{"dana"}, Track: &blobs.TrackInfo{Call: "room", Identity: "hen.1", Media: "audio", Started: now, Recording: now}}); err != nil {
+		t.Fatal(err)
+	}
+	env.relay.TellBuffered(recorder.Buffered{Blob: id, Conv: recorder.Conversation{Owner: "hen", Peer: "dana"},
+		Talker: "hen.1", Media: "audio", Codec: "audio/opus", Started: now, Readers: []string{"dana"}})
+	time.Sleep(300 * time.Millisecond)
+	if m, _ := env.relay.Blobs.Get(id); m.Burst != "" {
+		t.Fatalf("the new push got the earlier floor's burst: %q", m.Burst)
+	}
+	// The first push lets go and the second takes the floor.
+	henSocket.write(t, &pb.Frame{Kind: &pb.Frame_TalkEnd{TalkEnd: &pb.TalkEnd{BurstId: first}}})
+	second := burstID()
+	henSocket.talk(t, second, "dana", "")
+	k := henSocket.next(t, "talk_kept").GetTalkKept()
+	if k.BlobId != id || k.BurstId != second {
+		t.Fatalf("TalkKept of the second push: %v", k)
+	}
+}
