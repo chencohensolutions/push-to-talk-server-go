@@ -1,7 +1,10 @@
-# go vet and go test, started by hand only (Actions > Test > Run workflow; development is checked on the owner's Mac), on Linux and Windows (the owner's server runs Windows).
+# go vet and go test on every pull request into main (main's branch protection requires it to be green, hen 2026-12-01)
+# and when started by hand (Actions > Test > Run workflow); pushes to branches don't start it, development is checked on the owner's Mac. Runs on Linux and Windows (the owner's server runs Windows).
 name: Test
 
 on:
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
