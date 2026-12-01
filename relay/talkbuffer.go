@@ -15,6 +15,7 @@ func (r *Relay) TellBuffered(b recorder.Buffered) {
 	if r.Blobs != nil {
 		r.Blobs.SetBurst(b.Blob, burst)
 	}
+	r.tellTalker(b.Blob, b.Conv.Owner, b.Conv.Peer, b.Conv.Group, b.Media, b.Started.UnixMilli(), burst)
 	for _, user := range b.Readers {
 		if !r.mayReadBuffer(user, b.Conv.Owner, b.Conv.Group) {
 			continue
@@ -39,6 +40,12 @@ func (r *Relay) TellBuffered(b recorder.Buffered) {
 func (r *Relay) TellUnread(d store.Device) {
 	if r.Blobs == nil {
 		return
+	}
+	// The pushes this user said that are still kept: the sender's bubble needs to know of them (TalkKept).
+	for _, m := range r.Blobs.TalkBuffersOf(d.User) {
+		if m.Track != nil {
+			r.live(d, talkKeptFrame(m.ID, m.Burst, m.Peer, m.Group, m.Track.Media, m.Track.Started.UnixMilli()))
+		}
 	}
 	for _, m := range r.Blobs.UnreadTalkBuffers(d.User) {
 		if !r.mayReadBuffer(d.User, m.Owner, m.Group) {
@@ -81,4 +88,23 @@ func (r *Relay) burstOf(talker, peer, group string) string {
 		return b.id
 	}
 	return ""
+}
+
+// tellTalker tells the talker's active devices that their push was kept for someone away (TalkKept, live only: a
+// device that connects later is told in TellUnread). The phone shows its own push as a bubble and can take it back.
+func (r *Relay) tellTalker(blob, talker, peer, group, media string, started int64, burst string) {
+	active, err := r.ActiveDevices(talker)
+	if err != nil {
+		return
+	}
+	frame := talkKeptFrame(blob, burst, peer, group, media, started)
+	for n := range active {
+		r.live(store.Device{User: talker, Number: n}, frame)
+	}
+}
+
+// talkKeptFrame is the TalkKept frame of a kept push, from the talker's side (peer: the other user, in a one-to-one chat).
+func talkKeptFrame(blob, burst, peer, group, media string, started int64) *pb.Frame {
+	return &pb.Frame{Kind: &pb.Frame_TalkKept{TalkKept: &pb.TalkKept{BlobId: blob, BurstId: burst, Peer: peer, Group: group,
+		Media: media, StartedAt: started}}}
 }

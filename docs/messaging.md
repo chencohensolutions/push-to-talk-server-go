@@ -513,6 +513,12 @@ read to its end, oldest first (`Relay.TellUnread`; 2026-11-30: a phone whose app
 only after the frame had gone, was never told, and the push never showed). The burst id is kept in the blob's meta
 (`burst`) when it is first told, so a later frame carries it too.
 
+**Telling the talker** (2026-12-01, hen: "i want to see it in chat also, not just him, and i want to be able to delete
+it"). Each active device of the talker gets a TalkKept frame (blob id, burst id, the chat as the talker sees it, audio
+or video, when it began), live only, and again on connecting for each of the user's own buffers still kept
+(`Blobs.TalkBuffersOf`). A video push makes two buffers (audio and video), so two frames. The phone shows its own push
+as a bubble and takes it back with `deleteTalkBuffer`.
+
 **Keeping.** The buffer goes when every reader has read it to its end, or after livekit.talk_buffer_hours (default
 24). It is not the kept-in-chat copy: each phone keeps a push in its chat (Keep voice / Keep video) from what it played
 (the sender from what it sent); never a second upload.

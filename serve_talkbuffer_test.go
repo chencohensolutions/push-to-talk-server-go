@@ -56,3 +56,35 @@ func TestAKeptPushIsToldWhenTheReaderConnects(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 }
+
+// The talker is told of a push kept for someone away (TalkKept), live and again when it connects, so its phone shows
+// its own push as a bubble it can take back (2026-12-01, hen).
+func TestTheTalkerIsToldItsPushWasKept(t *testing.T) {
+	env := newTestEnv(t)
+	env.addUsers(t, "hen", "dana")
+	hen, dana := env.phone(t, "hen"), env.phone(t, "dana")
+	env.uploadKeys(t, hen, ecKey())
+	env.uploadKeys(t, dana, ecKey())
+	henSocket := env.socket(t, hen)
+	env.pair(t, dana, []store.Device{dev(dana)}, hen, henSocket)
+
+	started := time.Now().Add(-time.Minute).UTC()
+	id := burstID()
+	if err := env.relay.Blobs.Create(blobs.Meta{ID: id, Kind: blobs.TalkBuffer, Owner: "hen", Peer: "dana",
+		Readers: []string{"dana"}, Track: &blobs.TrackInfo{Call: "room", Identity: "hen.1", Media: "video",
+			Codec: "video/vp8", Started: started, Recording: started}}); err != nil {
+		t.Fatal(err)
+	}
+	env.relay.TellBuffered(recorder.Buffered{Blob: id, Conv: recorder.Conversation{Owner: "hen", Peer: "dana"},
+		Talker: "hen.1", Media: "video", Codec: "video/vp8", Started: started, Readers: []string{"dana"}})
+	k := henSocket.next(t, "talk_kept").GetTalkKept()
+	if k.BlobId != id || k.Peer != "dana" || k.Media != "video" || k.StartedAt != started.UnixMilli() {
+		t.Fatalf("the talker's TalkKept: %v", k)
+	}
+	// A device that connects later is told too.
+	env.closeSocket(t, henSocket, hen)
+	again := env.socket(t, hen)
+	if k := again.next(t, "talk_kept").GetTalkKept(); k.BlobId != id {
+		t.Fatalf("TalkKept on connecting: %v", k)
+	}
+}
