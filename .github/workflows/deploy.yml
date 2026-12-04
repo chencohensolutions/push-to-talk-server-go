@@ -1,0 +1,40 @@
+# Deploys every push to the `release` branch to the owner's server (hen, 2026-12-04: "make the server automatically
+# update if I push to the release branch"; hen chose a runner on the server PC over the PC polling GitHub). It runs on
+# the self-hosted runner on HEN-SERVER (labels self-hosted, windows, ptt-production): vet, test, build, then
+# deploy/deploy-windows.ps1 swaps the program in and rolls back if the new one doesn't stay up (docs/install.md,
+# "Deploying from the release branch"). The repository is public: the runner only takes this workflow's jobs as long
+# as Settings > Actions > "Require approval for all external contributors" is on, so a stranger's pull request can't
+# run on it.
+name: Deploy
+
+on:
+  push:
+    branches: [release]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'chencohensolutions/push-to-talk-server-go' && github.ref == 'refs/heads/release'
+    runs-on: [self-hosted, windows, ptt-production]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test ./...
+
+      - name: Build
+        run: go build -trimpath -o "$env:RUNNER_TEMP\ptt-server.exe" .
+
+      - name: Deploy
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File deploy\deploy-windows.ps1 -Exe "$env:RUNNER_TEMP\ptt-server.exe" -Commit "${{ github.sha }}"

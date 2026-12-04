@@ -65,6 +65,10 @@ go run . livekit update [version]                 # fetch LiveKit's release, che
 go run . app-update [--push]                      # read the app's release now; push app_update if new (or always)
 ```
 
+Deploying: merge main into the `release` branch; `.github/workflows/deploy.yml` builds and deploys it on the owner's
+server PC through its self-hosted runner and `deploy/deploy-windows.ps1` (docs/install.md, "Deploying from the release
+branch").
+
 After editing `proto/ptt.proto`, regenerate `proto/pttv1/ptt.pb.go` (committed). protoc comes from Maven Central,
 which is reachable where GitHub releases may not be; protoc-gen-go is pinned as a tool in go.mod:
 
