@@ -261,3 +261,43 @@ func TestARemovedUserLeavesItsGroups(t *testing.T) {
 		t.Fatalf("groups.json still names dana: %s", saved)
 	}
 }
+
+// Two members of a group, who reach each other without being paired, still pair by one's QR code: the pair request
+// uses the token up and records the pairing, so both confirmPair calls find it (2026-12-04: they got NO_PAIRING).
+func TestFellowMembersPairByQRCode(t *testing.T) {
+	env := newTestEnv(t)
+	env.addUsers(t, "hen", "sharon", "hadar")
+	hen, sharon, hadar := env.phone(t, "hen"), env.phone(t, "sharon"), env.phone(t, "hadar")
+	for _, p := range []*phone{hen, sharon, hadar} {
+		env.uploadKeys(t, p, ecKey())
+	}
+	henSocket, sharonSocket, hadarSocket := env.socket(t, hen), env.socket(t, sharon), env.socket(t, hadar)
+	env.pair(t, sharon, []store.Device{dev(sharon)}, hen, henSocket)
+	env.pair(t, hadar, []store.Device{dev(hadar)}, hen, henSocket)
+	g := env.createGroup(t, hen)
+	for _, p := range []*phone{sharon, hadar} {
+		if _, code := env.groupOp(t, hen, "inviteToGroup", g.ID, p.user); code != "" {
+			t.Fatalf("invite %s: %s", p.user, code)
+		}
+		if _, code := env.groupOp(t, p, "acceptGroupInvite", g.ID, ""); code != "" {
+			t.Fatalf("%s accepting: %s", p.user, code)
+		}
+	}
+
+	// sharon scans hadar's code: the request is routed by the token, which is used up, and both confirm.
+	env.pair(t, hadar, []store.Device{dev(hadar)}, sharon, sharonSocket)
+	hadarSocket.envelopeOf(t, pb.Envelope_PREKEY_MESSAGE)
+	if r := sharonSocket.send(t, pb.Envelope_MESSAGE, "", dev(hadar)); r.Status != pb.SendResult_ACCEPTED {
+		t.Fatalf("to a contact: %v", r)
+	}
+
+	// A token that isn't one (used, or never made) is refused between fellow members too, rather than let through
+	// as a member's Send and leave the pair request without its pairing.
+	env.mutate(t, sharon, "unpair", "hadar")
+	if r := sharonSocket.send(t, pb.Envelope_PREKEY_MESSAGE, "not-a-token", dev(hadar)); r.Status != pb.SendResult_NOT_PAIRED {
+		t.Fatalf("a wrong token: %v", r)
+	}
+	if r := sharonSocket.send(t, pb.Envelope_MESSAGE, "", dev(hadar)); r.Status != pb.SendResult_ACCEPTED {
+		t.Fatalf("a fellow member without a token: %v", r)
+	}
+}
