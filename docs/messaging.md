@@ -54,8 +54,11 @@ uses one up and the server would otherwise rewrite the whole registry on every f
   (`prekey` is null when none is left) and one one-time Kyber prekey (the last-resort one, `lastResort: true`, when
   none is left), lowest id first. Allowed for the caller's own user (its other devices), a contact neither blocked,
   or with a pairing token of `user` (5 fetches per token); `NOT_PAIRED`, `BLOCKED` or `UNKNOWN_USER` otherwise.
-- **`replaceIdentityKey(identityKey)`**: after every phone of a user was lost and enrolled again. Refused
-  `OTHER_DEVICES_ACTIVE` while another device of the user still has keys (revoke the old phones first). It drops the
+- **`replaceIdentityKey(identityKey)`**: after every phone of a user was lost (or reinstalled) and enrolled again.
+  It revokes the user's other devices that still have keys, as `revokeMyDevice` does: they hold keys under the old
+  identity key. (Until 2026-12-04 it was refused `OTHER_DEVICES_ACTIVE` until an admin revoked them, which left a
+  reinstalled phone stuck: uninstalling tells the server nothing. Any device of the user may already revoke the
+  others, so this gives nothing new away.) It drops the
   keys stored for the user's devices (they were signed by the old key) and sends each contact's devices an
   `IDENTITY_KEY_CHANGED` envelope whose `ciphertext` is the raw bytes of the new 33-byte key (not encrypted: it is
   public); their apps show "security key changed".

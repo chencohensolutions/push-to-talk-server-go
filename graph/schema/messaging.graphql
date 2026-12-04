@@ -41,10 +41,11 @@ extend type Mutation {
   """
   uploadPrekeys(input: UploadPrekeysInput!): PrekeyCount!
   """
-  Gives the user a new identity key: after every phone of the user was lost and enrolled again. Refused
-  OTHER_DEVICES_ACTIVE while another device of the user that isn't revoked has keys stored (revoke the old phones
-  first). The keys stored for the user's devices are dropped (they were signed by the old key), and every contact's
-  devices get an IDENTITY_KEY_CHANGED envelope.
+  Gives the user a new identity key: after every phone of the user was lost or reinstalled and enrolled again. The
+  user's other devices that still have keys stored are revoked first, as revokeMyDevice does (they hold keys under
+  the old identity key; before 2026-12-04 this was refused OTHER_DEVICES_ACTIVE instead). The keys stored for the
+  user's devices are dropped (they were signed by the old key), and every contact's devices get an
+  IDENTITY_KEY_CHANGED envelope.
   """
   replaceIdentityKey(identityKey: String!): Boolean!
   """
