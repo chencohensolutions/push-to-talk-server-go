@@ -18,7 +18,13 @@ Set-Location $Dir
 # The repository is public, and so are its Actions logs: the server log (users, addresses) stays on the PC; only
 # whether it started is said here.
 function Show-Log { 'server.log: ' + (Get-Item server.log).Length + ' bytes, last written ' + (Get-Item server.log).LastWriteTime }
-function Start-Ptt { powershell -NoProfile -File .\start-ptt.ps1 | Select-Object -First 1 | Out-Null }
+# Its whole output is swallowed, never cut short: stopping the pipeline early (Select-Object -First) stopped start-ptt.ps1
+# before it launched the server (2026-12-04, the first run: the server stayed down).
+function Start-Ptt { powershell -NoProfile -File .\start-ptt.ps1 | Out-Null }
+function Wait-Running {
+    for ($i = 0; $i -lt 15; $i++) { Start-Sleep 2; if (Get-Process ptt-server -ErrorAction SilentlyContinue) { Start-Sleep 8; return [bool](Get-Process ptt-server -ErrorAction SilentlyContinue) } }
+    return $false
+}
 
 $running = Get-Process ptt-server -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($running -and $running.Path -and (Split-Path $running.Path) -ne $Dir) { throw "ptt-server runs from $(Split-Path $running.Path), not $Dir - nothing changed" }
@@ -40,15 +46,14 @@ Move-Item ptt-server.exe $bak
 Move-Item $new ptt-server.exe
 "new: " + (& .\ptt-server.exe version 2>&1 | Out-String).Trim()
 Start-Ptt
-Start-Sleep 10
-if (-not (Get-Process ptt-server -ErrorAction SilentlyContinue)) {
+if (-not (Wait-Running)) {
     'NEW BUILD NOT RUNNING - rolling back'
     Show-Log
     Get-Process livekit-server -ErrorAction SilentlyContinue | Stop-Process -Force
     Move-Item ptt-server.exe "ptt-server.exe.failed-$short" -Force
     Move-Item $bak ptt-server.exe
     Start-Ptt
-    Start-Sleep 10
+    if (-not (Wait-Running)) { throw 'THE OLD PROGRAM DID NOT START EITHER - ptt-server is down; start it with start-ptt.ps1' }
     'rolled back: ' + (& .\ptt-server.exe version 2>&1 | Out-String).Trim()
     throw "ptt-server $short didn't stay up; the old program is back"
 }
