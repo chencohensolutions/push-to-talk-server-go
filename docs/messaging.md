@@ -120,7 +120,8 @@ alone gets copies of group messages it can't open: no reader is added that way (
 - After every change the devices of everyone concerned (members, invited, and whoever just left or was taken out)
   get a `GROUP_CHANGED` envelope made by the server, with `group` set and no ciphertext; the phone fetches `groups`.
 - Members (accepted, not only invited) may fetch each other's `prekeyBundles` and send to each other pairwise without
-  being paired: that is how sender keys are handed out. Blocks still apply. Taken out, that ends at once.
+  being paired: that is how sender keys are handed out. Blocks still apply. Taken out, that ends at once. They still
+  pair by a QR code or an invite like anyone else (the third Send rule under /ws).
 - **A group Send** (`Send.group`) holds one `SENDER_KEY_MESSAGE` envelope with no recipient, encrypted once. The
   server copies it to every active device of every member but the sending device, leaving out members who blocked
   the sender or whom it blocked, with `Envelope.group` set. `Send.group_devices` must name exactly those devices (the
@@ -160,6 +161,9 @@ the server makes, `IDENTITY_KEY_CHANGED` and `PAIRED`.
 2. Each ciphertext is at most 256 KB (`TOO_LARGE`); a frame is at most 4 MB, or the server closes the connection.
 3. The other user exists (`UNKNOWN_USER`), neither blocked the other (`BLOCKED`), and they are paired, or every
    envelope for that user carries the same unused pairing token of that user, or they share a group (`NOT_PAIRED`).
+   When any envelope for that user carries a token, the token rule applies even to members of a shared group, so a
+   pair request between them uses the token up and records the pairing (2026-12-04: it used to pass as a member's
+   Send, and the `confirmPair` after it got `NO_PAIRING`).
    A call invite (`push_kind` `PUSH_CALL`) goes only to a contact: 2026-11-22 (hen), group members who aren't
    contacts call each other in the group.
 4. The envelopes cover **exactly** the active devices of the recipient and the sender's other active devices, so all

@@ -278,7 +278,13 @@ func (r *Relay) route(from store.Device, send *pb.Send) *pb.SendResult {
 			// one-to-one messages (the group's sender keys travel that way), but they call each other in the group.
 			return refuse(pb.SendResult_NOT_PAIRED, "%s isn't a contact of %s: one-to-one calls are for contacts", other, from.User)
 		}
-		if !r.Book.Paired(from.User, other) && !r.ShareGroup(from.User, other) {
+		carriesToken := slices.ContainsFunc(envelopes, func(e *pb.Envelope) bool {
+			return e.GetRecipientUser() == other && e.GetRoutingToken() != ""
+		})
+		// A pair request (its envelopes carry a token) goes the token's way even between members of a group, who may
+		// otherwise reach each other without one: it must use the token up and record the pairing, or the confirmPair
+		// after it finds no pairing waiting (2026-12-04, two members of a group couldn't pair by QR code).
+		if !r.Book.Paired(from.User, other) && (carriesToken || !r.ShareGroup(from.User, other)) {
 			// A pair request: every envelope for the recipient carries the same unused token of the recipient.
 			for _, e := range envelopes {
 				if e.GetRecipientUser() != other {
