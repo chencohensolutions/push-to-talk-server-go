@@ -94,10 +94,22 @@ func (r *mutationResolver) ReplaceIdentityKey(ctx context.Context, identityKey s
 	if err != nil {
 		return false, err
 	}
+	// Starting over signs out the user's other devices (2026-12-04, hen): they hold keys under the old identity key,
+	// which can't work after it. Before, this was refused until an admin revoked them, which left a phone that was
+	// reinstalled (its old install gone without a word to the server) stuck. Any device of the user may already
+	// revoke the others (revokeMyDevice), so this gives nothing new away.
+	revoked := 0
 	for n := range active {
-		if n != d.Number {
-			return false, coded(CodeOtherDevicesActive, "device %d of %s still has keys under the old identity key: revoke it first", n, d.User)
+		if n == d.Number {
+			continue
 		}
+		if err := r.revokeOwnDevice(d, n); err != nil {
+			return false, err
+		}
+		revoked++
+	}
+	if revoked > 0 {
+		r.Relay.Revoked(d.User) // their /ws close, their keys and queues go
 	}
 	changed, err := r.Users.SetIdentityKey(d.User, key, true, r.Now())
 	if err != nil || !changed {
@@ -128,16 +140,8 @@ func (r *mutationResolver) RevokeMyDevice(ctx context.Context, deviceNumber int)
 	if !slices.Contains(r.Relay.EnrolledDevices(d.User), deviceNumber) {
 		return model.RevokeMyDeviceResultNotFound, nil
 	}
-	for _, device := range r.Enrollment.Registry.List(d.User) {
-		if device.DeviceNumber != deviceNumber || r.Enrollment.Registry.IsRevoked(device.Serial) {
-			continue
-		}
-		// Every certificate of that device: what it renewed and what renewed it.
-		if _, err := r.Enrollment.Registry.RevokeDevice(device.Serial, r.Now().UTC()); err != nil {
-			return "", err
-		}
-		log.Printf("Device %d of %s revoked device %d (%q, serial %s)", d.Number, d.User, deviceNumber, device.Name, device.Serial)
-		break
+	if err := r.revokeOwnDevice(d, deviceNumber); err != nil {
+		return "", err
 	}
 	r.Relay.Revoked(d.User) // its /ws closes, its keys and queue go
 	return model.RevokeMyDeviceResultRevoked, nil

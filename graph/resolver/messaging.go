@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"log"
 
 	"github.com/chencohensolutions/push-to-talk-server-go/auth"
 	"github.com/chencohensolutions/push-to-talk-server-go/graph/model"
@@ -23,6 +24,23 @@ func (r *Resolver) caller(ctx context.Context) (store.Device, error) {
 		return store.Device{}, coded(CodeNotEnrolled, "this certificate wasn't issued by enrollment: enroll the device")
 	}
 	return store.Device{User: user.Name, Number: device.DeviceNumber}, nil
+}
+
+// revokeOwnDevice revokes every certificate of the device numbered n of by's user (what it renewed and what renewed
+// it), as ptt-server revoke does. The caller then calls Relay.Revoked, which closes its /ws and drops its keys and
+// queue.
+func (r *Resolver) revokeOwnDevice(by store.Device, n int) error {
+	for _, device := range r.Enrollment.Registry.List(by.User) {
+		if device.DeviceNumber != n || r.Enrollment.Registry.IsRevoked(device.Serial) {
+			continue
+		}
+		if _, err := r.Enrollment.Registry.RevokeDevice(device.Serial, r.Now().UTC()); err != nil {
+			return err
+		}
+		log.Printf("Device %d of %s revoked device %d (%q, serial %s)", by.Number, by.User, n, device.Name, device.Serial)
+		return nil
+	}
+	return nil
 }
 
 var b64 = base64.StdEncoding

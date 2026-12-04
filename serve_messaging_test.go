@@ -840,8 +840,8 @@ func TestAPhoneMakesTheCodeToLinkAnother(t *testing.T) {
 	}
 }
 
-// After every phone was lost, the user's new phone replaces the identity key, once the old phones are revoked, and
-// every contact hears of it.
+// After every phone was lost, the user's new phone replaces the identity key; the lost phone, still active on the
+// server, is revoked by it, and every contact hears of it.
 func TestReplacingTheIdentityKey(t *testing.T) {
 	env := newTestEnv(t)
 	env.addUsers(t, "hen", "dana")
@@ -855,13 +855,6 @@ func TestReplacingTheIdentityKey(t *testing.T) {
 	fresh := env.phone(t, "hen")
 	newKey := ecKey()
 	replace := `mutation($k: String!) { replaceIdentityKey(identityKey: $k) }`
-	if r := env.graphql(t, fresh.client, replace, map[string]any{"k": b64(newKey)}); errorCode(r) != "OTHER_DEVICES_ACTIVE" {
-		t.Fatalf("with the lost phone still active: %+v", r.Errors)
-	}
-	if err := adminQuery(env.adminConfig, `mutation($s: String!) { revokeDevice(serial: $s) { serial } }`,
-		map[string]any{"s": lost.serial}, &struct{}{}); err != nil {
-		t.Fatal(err)
-	}
 	if r := env.graphql(t, fresh.client, replace, map[string]any{"k": b64(newKey)}); string(r.Data["replaceIdentityKey"]) != "true" {
 		t.Fatalf("replaceIdentityKey: %+v", r)
 	}
@@ -870,6 +863,9 @@ func TestReplacingTheIdentityKey(t *testing.T) {
 		t.Fatalf("dana got %v", e)
 	}
 	env.uploadKeys(t, fresh, newKey)
+	if r := env.graphql(t, lost.client, `{ me { name } }`, nil); r.Status != 401 && len(r.Errors) == 0 {
+		t.Fatalf("the lost phone still gets in: %+v", r)
+	}
 }
 
 // An envelope no device takes is deleted after queue_days.
