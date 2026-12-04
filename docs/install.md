@@ -207,14 +207,15 @@ Setting up the runner, once, at the PC in an administrator's PowerShell (the ste
 GitHub: Settings › Actions › Runners › New self-hosted runner › Windows):
 
 ```powershell
-mkdir C:ctions-runner; cd C:ctions-runner
+mkdir C:\actions-runner; cd C:\actions-runner
 # download and unpack the runner as GitHub's page shows, then:
 .\config.cmd --url https://github.com/chencohensolutions/push-to-talk-server-go --token <the code from that page> `
-  --name hen-server --labels ptt-production --runasservice --windowslogonaccount <the PC's user, e.g. hen-server\henco>
+  --name hen-server --labels ptt-production --runasservice --windowslogonaccount "NT AUTHORITY\SYSTEM"
 ```
 
-It runs as a service under the PC's own user, so it can stop and start the ptt-server that user runs; Go and git must
-be on that user's PATH. Because the repository is public, keep Settings › Actions › General › "Require approval for
+It runs as a service as SYSTEM, so it can stop the ptt-server an administrator started and start the new one (which
+then runs as SYSTEM too); Go and git must be on the system PATH.
+Because the repository is public, keep Settings › Actions › General › "Require approval for
 all external contributors" on (a stranger's pull request could otherwise ask for this runner), and protect `release`
 so only the owner pushes to it.
 
