@@ -38,6 +38,8 @@ type Resolver struct {
 	TalkBuffers *recorder.TalkBuffers
 	// Follows the app's releases (appRelease); nil when config.json turns it off.
 	AppReleases *apprelease.Watcher
+	// Who may make enrollment links for other users (config.json "admins"; createEnrollmentLink, Me.admin).
+	IsAdmin func(user string) bool
 	// The server's build, shown by serverInfo.
 	Version string
 	// Who this server is and where, for serverInfo.discovery; nil when unknown.

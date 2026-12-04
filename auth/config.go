@@ -65,6 +65,10 @@ type AppConfig struct {
 	Invites *bool `json:"invites"`
 	// The invites waiting to be used (default invites.json).
 	InvitesFile string `json:"invites_file"`
+	// The users (by name, as in users.json) whose phones may make an enrollment link for another user
+	// (createEnrollmentLink): the "Send enrollment link" of a contact's page (docs/authentication.md, "Enrollment
+	// links from an admin's phone"; 2026-12-04, hen). Empty: nobody, only ptt-server enroll-code.
+	Admins []string `json:"admins,omitempty"`
 	// Send enrollment links by email through the Gmail API, with the send-only grant `ptt-server mail-login` keeps
 	// (docs/install.md, "Email"). With it, devices enroll only by a link mailed to their user's address
 	// (docs/authentication.md, "Enrollment by email"); without it, by codes the admin prints.
@@ -188,6 +192,16 @@ func (c AppConfig) UnusedKeys() []string {
 		keys = append(keys, "smtp")
 	}
 	return keys
+}
+
+// IsAdmin says whether user is in config.json's "admins".
+func (c AppConfig) IsAdmin(user string) bool {
+	for _, admin := range c.Admins {
+		if admin == user {
+			return true
+		}
+	}
+	return false
 }
 
 // MailOn says whether the server sends email (config.json "gmail"), and so enrolls devices only by emailed links.

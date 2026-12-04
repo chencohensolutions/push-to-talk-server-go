@@ -219,6 +219,9 @@ type Me struct {
 	DisplayName *string `json:"displayName,omitempty"`
 	// The email the user joined with by an invite (the one the inviter typed, or for an invite to anyone the one they gave, unverified); null otherwise.
 	Email *string `json:"email,omitempty"`
+	// The user is in the server's config.json "admins": its phones may make enrollment links for other users
+	// (createEnrollmentLink), and show Send enrollment link on a contact's page.
+	Admin bool `json:"admin"`
 	// The user's identity key, base64; null until a device of the user uploaded it (uploadPrekeys).
 	IdentityKey *string `json:"identityKey,omitempty"`
 	// The user shows their presence to contacts (setPresenceVisible).

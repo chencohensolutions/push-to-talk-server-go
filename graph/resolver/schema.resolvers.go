@@ -61,6 +61,30 @@ func (r *mutationResolver) CreateLinkCode(ctx context.Context) (*model.LinkCode,
 	return &model.LinkCode{Code: code, ExpiresAt: expiresAt}, nil
 }
 
+// CreateEnrollmentLink is the resolver for the createEnrollmentLink field.
+func (r *mutationResolver) CreateEnrollmentLink(ctx context.Context, user string) (*model.LinkCode, error) {
+	d, err := r.caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if r.IsAdmin == nil || !r.IsAdmin(d.User) {
+		return nil, coded(CodeNotAdmin, "only the server's admins (config.json \"admins\") make enrollment links for others")
+	}
+	if r.Enrollment == nil {
+		return nil, fmt.Errorf("enrollment isn't set up on this server")
+	}
+	target := r.Users.Find(user)
+	if target == nil {
+		return nil, coded(CodeUnknownUser, "no user %q on this server", user)
+	}
+	code, expiresAt, ok := r.Enrollment.Codes.CreateByAdmin(target.Name)
+	if !ok {
+		return nil, coded(CodeRateLimited, "%d enrollment links for %s are waiting already: use one, or wait 10 minutes", enroll.MaxAdminCodes, target.Name)
+	}
+	log.Printf("Enrollment link: device %d of %s made a code for %s", d.Number, d.User, target.Name)
+	return &model.LinkCode{Code: code, ExpiresAt: expiresAt}, nil
+}
+
 // RenewCertificate is the resolver for the renewCertificate field.
 func (r *mutationResolver) RenewCertificate(ctx context.Context, csr string, keyProtection model.KeyProtection) (model.EnrollDeviceResult, error) {
 	der, err := base64.StdEncoding.DecodeString(csr)
@@ -144,6 +168,7 @@ func (r *queryResolver) Me(ctx context.Context) (*model.Me, error) {
 		me.DisplayName = nonEmpty(current.DisplayName)
 		me.Email = nonEmpty(current.Email)
 	}
+	me.Admin = r.IsAdmin != nil && r.IsAdmin(user.Name)
 	return me, nil
 }
 

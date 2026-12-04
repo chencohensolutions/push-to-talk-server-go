@@ -390,6 +390,7 @@ func (s *server) newGraphQLServer() *handler.Server {
 		Resolvers: &resolver.Resolver{Enrollment: s.enrollment, Users: s.users, Relay: s.relay, Invites: s.invites, Now: time.Now, LiveKeys: s.liveKeys, Recorder: s.recorder, TalkBuffers: s.talkBuffers,
 			AppReleases: s.appReleases,
 			DeleteUser:  s.deleteUser,
+			IsAdmin:     s.config.IsAdmin,
 			Version:     version.String(),
 			Discovery: func() *model.ServerDiscovery {
 				if s.discovery == nil {
