@@ -136,6 +136,24 @@ only the address it went to. So a device enrolls only by a link its user receive
 - Linking a phone (below) and invites ("Invites") are unchanged: an enrolled phone makes the code, or the inviter's
   phone sends the invite to the friend's address.
 
+### Enrollment links from an admin's phone
+
+The users in `config.json`'s `admins` (by name: `"admins": ["hen"]`; 2026-12-04, hen) can make an enrollment code for
+another user from their phone: **Send enrollment link** on a contact's page, which shares the `ptt://enroll` link
+(in its web form) through the phone's share sheet, to WhatsApp or any other app. It is for re-enrolling someone whose
+phone was reset or reinstalled, without going to the server's desktop.
+
+- `createEnrollmentLink(user)` answers the same one-time, 10-minute code as `enroll-code`, kept hashed in memory;
+  the phone builds the link from what it knows of the server (its fingerprint, DHT key and addresses), as Link a
+  phone does.
+- Only an admin's phone may ask (`NOT_ADMIN` otherwise; `me.admin` tells the app whether to show the action), only
+  for a user the server has (`UNKNOWN_USER`), and at most 3 such codes wait at once for one user (`RATE_LIMITED`).
+  The server logs who made a code for whom.
+- With `gmail` set the code is not mailed: the admin chose to send it themselves. That is the one way around
+  "enrolls only by a link its user received at their own address", and only admins have it. A link sent to the wrong
+  chat enrolls a phone as that user if used within the 10 minutes; `devices` shows it and `revoke` ends it.
+- Without `admins` (the default) nobody has it.
+
 ### Enrolling by QR code
 
 The command also prints the server's id and a **QR code** holding
@@ -357,6 +375,7 @@ pinned key) at any address. See the client repo's docs.
   "playground": false,                          // optional: serve the GraphQL playground at /
   "invites": true,                              // optional (default): users may invite friends
   "invites_file": "invites.json",               // optional (default)
+  "admins": ["hen"],                            // optional: users whose phones may send enrollment links for others
   "gmail": { "client_file": "gmail-client.json" } // optional: mail enrollment links (install.md, "Email")
 }
 ```

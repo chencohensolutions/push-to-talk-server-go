@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/chencohensolutions/push-to-talk-server-go/auth"
 	"net/http"
 	"strings"
 	"testing"
@@ -939,5 +940,52 @@ func TestAnEphemeralSendIsNeverQueued(t *testing.T) {
 	}
 	if n, _ := env.store.QueueLength(dev(laptop)); n != 1 {
 		t.Fatalf("a plain send for the laptop: %d queued", n)
+	}
+}
+
+// An admin's phone (config.json "admins") makes an enrollment code for another user (createEnrollmentLink), which
+// enrolls a new phone of that user; anyone else's phone is refused, and only 3 wait at once for one user.
+func TestAnAdminsPhoneMakesAnEnrollmentLink(t *testing.T) {
+	env := newTestEnv(t, func(c *auth.AppConfig) { c.Admins = []string{"hen"} })
+	env.addUsers(t, "hen", "dana", "yakov")
+	hen := env.phone(t, "hen")
+	dana := env.phone(t, "dana")
+
+	var me struct{ Admin bool }
+	if r := env.graphql(t, hen.client, `{ me { admin } }`, nil); json.Unmarshal(r.Data["me"], &me) != nil || !me.Admin {
+		t.Fatalf("an admin's me: %s %+v", r.Data["me"], r.Errors)
+	}
+	if r := env.graphql(t, dana.client, `{ me { admin } }`, nil); json.Unmarshal(r.Data["me"], &me) != nil || me.Admin {
+		t.Fatalf("another user's me: %s %+v", r.Data["me"], r.Errors)
+	}
+
+	create := `mutation($user: String!) { createEnrollmentLink(user: $user) { code expiresAt } }`
+	if code := errorCode(env.graphql(t, dana.client, create, map[string]any{"user": "yakov"})); code != "NOT_ADMIN" {
+		t.Fatalf("a code from a phone that isn't an admin's: %q", code)
+	}
+	if code := errorCode(env.graphql(t, hen.client, create, map[string]any{"user": "nobody"})); code != "UNKNOWN_USER" {
+		t.Fatalf("a code for nobody: %q", code)
+	}
+
+	r := env.graphql(t, hen.client, create, map[string]any{"user": "yakov"})
+	var link struct{ Code, ExpiresAt string }
+	if err := json.Unmarshal(r.Data["createEnrollmentLink"], &link); err != nil || link.Code == "" || len(r.Errors) > 0 {
+		t.Fatalf("createEnrollmentLink: %s %+v", r.Data["createEnrollmentLink"], r.Errors)
+	}
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if enrolled := env.enroll(t, link.Code, key); enrolled.Typename != "EnrolledDevice" || enrolled.User != "yakov" {
+		t.Fatalf("enrolling with the admin's code: %+v", enrolled)
+	}
+	if again := env.enroll(t, link.Code, key); again.Typename == "EnrolledDevice" {
+		t.Fatalf("an admin's code worked twice")
+	}
+
+	for i := 0; i < 3; i++ {
+		if r := env.graphql(t, hen.client, create, map[string]any{"user": "dana"}); len(r.Errors) > 0 {
+			t.Fatalf("code %d for dana: %+v", i+1, r.Errors)
+		}
+	}
+	if code := errorCode(env.graphql(t, hen.client, create, map[string]any{"user": "dana"})); code != "RATE_LIMITED" {
+		t.Fatalf("a fourth waiting code: %q", code)
 	}
 }

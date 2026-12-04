@@ -144,6 +144,7 @@ type ComplexityRoot struct {
 	}
 
 	Me struct {
+		Admin                func(childComplexity int) int
 		DeviceName           func(childComplexity int) int
 		DeviceNumber         func(childComplexity int) int
 		DisplayName          func(childComplexity int) int
@@ -157,37 +158,38 @@ type ComplexityRoot struct {
 	}
 
 	Mutation struct {
-		AcceptGroupInvite  func(childComplexity int, group string) int
-		AcceptInvite       func(childComplexity int, code string) int
-		Block              func(childComplexity int, user string) int
-		CallToken          func(childComplexity int, call string, peer *string, group *string) int
-		CancelInvite       func(childComplexity int, id string) int
-		ConfirmPair        func(childComplexity int, user string) int
-		CreateGroup        func(childComplexity int) int
-		CreateInvite       func(childComplexity int, email *string) int
-		CreateLinkCode     func(childComplexity int) int
-		DeleteAccount      func(childComplexity int) int
-		DeleteGroup        func(childComplexity int, group string) int
-		DeleteTalkBuffer   func(childComplexity int, id string) int
-		EnrollDevice       func(childComplexity int, input model.EnrollDeviceInput) int
-		EnrollWithInvite   func(childComplexity int, input model.InviteEnrollInput) int
-		InviteToGroup      func(childComplexity int, group string, user string) int
-		LeaveGroup         func(childComplexity int, group string) int
-		LogCallEvent       func(childComplexity int, call string, peer *string, group *string, event string) int
-		PairingToken       func(childComplexity int) int
-		RecordCall         func(childComplexity int, call string, peer *string, group *string) int
-		RegisterPush       func(childComplexity int, token *string, notificationsEnabled bool) int
-		RemoveFromGroup    func(childComplexity int, group string, user string) int
-		RenewCertificate   func(childComplexity int, csr string, keyProtection model.KeyProtection) int
-		ReplaceIdentityKey func(childComplexity int, identityKey string) int
-		RevokeMyDevice     func(childComplexity int, deviceNumber int) int
-		SetHearVisible     func(childComplexity int, visible bool) int
-		SetPresenceVisible func(childComplexity int, visible bool) int
-		StopRecordingCall  func(childComplexity int, call string, peer *string, group *string) int
-		TalkToken          func(childComplexity int, peer *string, group *string) int
-		Unblock            func(childComplexity int, user string) int
-		Unpair             func(childComplexity int, user string) int
-		UploadPrekeys      func(childComplexity int, input model.UploadPrekeysInput) int
+		AcceptGroupInvite    func(childComplexity int, group string) int
+		AcceptInvite         func(childComplexity int, code string) int
+		Block                func(childComplexity int, user string) int
+		CallToken            func(childComplexity int, call string, peer *string, group *string) int
+		CancelInvite         func(childComplexity int, id string) int
+		ConfirmPair          func(childComplexity int, user string) int
+		CreateEnrollmentLink func(childComplexity int, user string) int
+		CreateGroup          func(childComplexity int) int
+		CreateInvite         func(childComplexity int, email *string) int
+		CreateLinkCode       func(childComplexity int) int
+		DeleteAccount        func(childComplexity int) int
+		DeleteGroup          func(childComplexity int, group string) int
+		DeleteTalkBuffer     func(childComplexity int, id string) int
+		EnrollDevice         func(childComplexity int, input model.EnrollDeviceInput) int
+		EnrollWithInvite     func(childComplexity int, input model.InviteEnrollInput) int
+		InviteToGroup        func(childComplexity int, group string, user string) int
+		LeaveGroup           func(childComplexity int, group string) int
+		LogCallEvent         func(childComplexity int, call string, peer *string, group *string, event string) int
+		PairingToken         func(childComplexity int) int
+		RecordCall           func(childComplexity int, call string, peer *string, group *string) int
+		RegisterPush         func(childComplexity int, token *string, notificationsEnabled bool) int
+		RemoveFromGroup      func(childComplexity int, group string, user string) int
+		RenewCertificate     func(childComplexity int, csr string, keyProtection model.KeyProtection) int
+		ReplaceIdentityKey   func(childComplexity int, identityKey string) int
+		RevokeMyDevice       func(childComplexity int, deviceNumber int) int
+		SetHearVisible       func(childComplexity int, visible bool) int
+		SetPresenceVisible   func(childComplexity int, visible bool) int
+		StopRecordingCall    func(childComplexity int, call string, peer *string, group *string) int
+		TalkToken            func(childComplexity int, peer *string, group *string) int
+		Unblock              func(childComplexity int, user string) int
+		Unpair               func(childComplexity int, user string) int
+		UploadPrekeys        func(childComplexity int, input model.UploadPrekeysInput) int
 	}
 
 	OwnDevice struct {
@@ -314,6 +316,7 @@ type ComplexityRoot struct {
 type MutationResolver interface {
 	EnrollDevice(ctx context.Context, input model.EnrollDeviceInput) (model.EnrollDeviceResult, error)
 	CreateLinkCode(ctx context.Context) (*model.LinkCode, error)
+	CreateEnrollmentLink(ctx context.Context, user string) (*model.LinkCode, error)
 	RenewCertificate(ctx context.Context, csr string, keyProtection model.KeyProtection) (model.EnrollDeviceResult, error)
 	DeleteAccount(ctx context.Context) (bool, error)
 	CreateGroup(ctx context.Context) (*model.Group, error)
@@ -734,6 +737,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.LinkCode.ExpiresAt(childComplexity), true
 
+	case "Me.admin":
+		if e.ComplexityRoot.Me.Admin == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Me.Admin(childComplexity), true
 	case "Me.deviceName":
 		if e.ComplexityRoot.Me.DeviceName == nil {
 			break
@@ -861,6 +870,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.ConfirmPair(childComplexity, args["user"].(string)), true
+	case "Mutation.createEnrollmentLink":
+		if e.ComplexityRoot.Mutation.CreateEnrollmentLink == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_createEnrollmentLink_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.CreateEnrollmentLink(childComplexity, args["user"].(string)), true
 	case "Mutation.createGroup":
 		if e.ComplexityRoot.Mutation.CreateGroup == nil {
 			break
@@ -2260,6 +2280,11 @@ type Me {
   displayName: String
   "The email the user joined with by an invite (the one the inviter typed, or for an invite to anyone the one they gave, unverified); null otherwise."
   email: String
+  """
+  The user is in the server's config.json "admins": its phones may make enrollment links for other users
+  (createEnrollmentLink), and show Send enrollment link on a contact's page.
+  """
+  admin: Boolean!
 }
 
 type Mutation {
@@ -2271,6 +2296,14 @@ type Mutation {
   phone QR code, then sends the new phone its identity key over a PROVISIONING envelope. RATE_LIMITED with 3 waiting.
   """
   createLinkCode: LinkCode!
+  """
+  A one-time enrollment code for another user, by name (docs/authentication.md, "Enrollment links from an admin's
+  phone"): the same kind of code as ptt-server enroll-code makes, valid 10 minutes, which the admin's phone shares as
+  an enrollment link (Send enrollment link on a contact's page), to re-enroll someone whose phone was reset. Only for
+  users in config.json's "admins" (Me.admin): NOT_ADMIN otherwise. UNKNOWN_USER for a user the server doesn't have;
+  RATE_LIMITED with 3 waiting for that user. Never mailed, even with "gmail" in config.json.
+  """
+  createEnrollmentLink(user: String!): LinkCode!
   """
   Renews the calling device's certificate (serverInfo.renewCertificates): a new certificate for a new key, for the same
   user and device, with the same device number. The old certificate works until the new one is first used, and is
@@ -2686,6 +2719,8 @@ func (ec *executionContext) childFields_Me(ctx context.Context, field graphql.Co
 		return ec.fieldContext_Me_displayName(ctx, field)
 	case "email":
 		return ec.fieldContext_Me_email(ctx, field)
+	case "admin":
+		return ec.fieldContext_Me_admin(ctx, field)
 	case "identityKey":
 		return ec.fieldContext_Me_identityKey(ctx, field)
 	case "presenceVisible":
@@ -3107,6 +3142,20 @@ func (ec *executionContext) field_Mutation_cancelInvite_args(ctx context.Context
 }
 
 func (ec *executionContext) field_Mutation_confirmPair_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "user",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNString2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["user"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_createEnrollmentLink_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
 	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "user",
@@ -5162,6 +5211,29 @@ func (ec *executionContext) fieldContext_Me_email(_ context.Context, field graph
 	return graphql.NewScalarFieldContext("Me", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
+func (ec *executionContext) _Me_admin(ctx context.Context, field graphql.CollectedField, obj *model.Me) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Me_admin(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Admin, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Me_admin(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("Me", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
 func (ec *executionContext) _Me_identityKey(ctx context.Context, field graphql.CollectedField, obj *model.Me) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -5362,6 +5434,50 @@ func (ec *executionContext) fieldContext_Mutation_createLinkCode(_ context.Conte
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return ec.childFields_LinkCode(ctx, field)
 		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_createEnrollmentLink(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_createEnrollmentLink(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().CreateEnrollmentLink(ctx, fc.Args["user"].(string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *model.LinkCode) graphql.Marshaler {
+			return ec.marshalNLinkCode2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐLinkCode(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_createEnrollmentLink(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_LinkCode(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_createEnrollmentLink_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
 	}
 	return fc, nil
 }
@@ -11037,6 +11153,11 @@ func (ec *executionContext) _Me(ctx context.Context, sel ast.SelectionSet, obj *
 			out.Values[i] = ec._Me_displayName(ctx, field, obj)
 		case "email":
 			out.Values[i] = ec._Me_email(ctx, field, obj)
+		case "admin":
+			out.Values[i] = ec._Me_admin(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "identityKey":
 			out.Values[i] = ec._Me_identityKey(ctx, field, obj)
 		case "presenceVisible":
@@ -11111,6 +11232,13 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 		case "createLinkCode":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_createLinkCode(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "createEnrollmentLink":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_createEnrollmentLink(ctx, field)
 			})
 			if out.Values[i] == graphql.Null {
 				out.Invalids++

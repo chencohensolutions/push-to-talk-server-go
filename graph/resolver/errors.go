@@ -12,6 +12,10 @@ const (
 	// CodeUnauthorized: no client certificate was sent for a field that needs one (auth.RequireUserUnlessPublic), or
 	// the certificate isn't an enrolled device's (serverInfo.deviceNumber, me).
 	CodeUnauthorized = "UNAUTHORIZED"
+	// CodeNotAdmin: createEnrollmentLink from a user not in config.json's "admins".
+	CodeNotAdmin = "NOT_ADMIN"
+	// CodeUnknownUser: createEnrollmentLink for a user the server doesn't have.
+	CodeUnknownUser = "UNKNOWN_USER"
 )
 
 // coded is an error with a code devices act on.
