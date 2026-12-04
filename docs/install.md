@@ -193,6 +193,31 @@ icacls C:\PttServer\* /reset /T /C
 
 On macOS and Linux run it with launchd or systemd from the server folder.
 
+## Deploying from the release branch
+
+The owner's server updates itself from the `release` branch (hen, 2026-12-04): merge main into `release` and
+`.github/workflows/deploy.yml` runs on a GitHub Actions runner on the server PC. It vets, tests and builds the pushed
+commit there, then `deploy/deploy-windows.ps1` keeps the old program as `ptt-server.exe.bak-before-<commit>`, stops
+ptt-server and livekit-server, puts the new one in place, starts it with the folder's `start-ptt.ps1` and, if it isn't
+running ten seconds later, puts the old one back and fails the run. Actions › Deploy › Run workflow (on `release`)
+deploys again by hand. The repository and its Actions logs are public, so the script prints versions and process
+state, never the server log.
+
+Setting up the runner, once, at the PC in an administrator's PowerShell (the steps and the one-time code are on
+GitHub: Settings › Actions › Runners › New self-hosted runner › Windows):
+
+```powershell
+mkdir C:ctions-runner; cd C:ctions-runner
+# download and unpack the runner as GitHub's page shows, then:
+.\config.cmd --url https://github.com/chencohensolutions/push-to-talk-server-go --token <the code from that page> `
+  --name hen-server --labels ptt-production --runasservice --windowslogonaccount <the PC's user, e.g. hen-server\henco>
+```
+
+It runs as a service under the PC's own user, so it can stop and start the ptt-server that user runs; Go and git must
+be on that user's PATH. Because the repository is public, keep Settings › Actions › General › "Require approval for
+all external contributors" on (a stranger's pull request could otherwise ask for this runner), and protect `release`
+so only the owner pushes to it.
+
 ## Ports
 
 | Port | Who listens | Open to the internet |
