@@ -170,7 +170,7 @@ func TestLiveTalkTokensAndRooms(t *testing.T) {
 	}
 	json.Unmarshal(payload, &claims)
 	if claims.Iss != fake.keys.Key || claims.Sub != got.Identity || claims.Video.Room != got.Room || !claims.Video.RoomJoin ||
-		claims.Video.RoomAdmin || claims.Video.CanPublishData == nil || *claims.Video.CanPublishData ||
+		claims.Video.RoomAdmin || claims.Video.CanPublishData == nil || !*claims.Video.CanPublishData ||
 		time.Until(time.Unix(claims.Exp, 0)) > livekit.TokenTTL {
 		t.Fatalf("the token's claims: %s", payload)
 	}
@@ -482,7 +482,7 @@ func TestACallIsKeptOnlyWhileSomeoneRecordsIt(t *testing.T) {
 	if resp.StatusCode != 200 || len(body) == 0 {
 		t.Fatalf("GET the track: %d", resp.StatusCode)
 	}
-	if n := env.relay.Blobs.Expire(time.Now().Add(365 * 24 * time.Hour)); n != 0 {
+	if n := env.relay.Blobs.Expire(time.Now().Add(365*24*time.Hour), time.Now().Add(365*24*time.Hour)); n != 0 {
 		t.Fatalf("a kept call's track expired: %d", n)
 	}
 	if r := env.graphql(t, hen.client, `{ serverInfo { keepsCalls } }`, nil); string(r.Data["serverInfo"]) != `{"keepsCalls":true}` {

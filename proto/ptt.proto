@@ -40,6 +40,15 @@ message Frame {
     TalkEnd talk_end = 12;
     // Device to server: this device got a STARTED and will play the burst, so it needs no wake-up for it.
     TalkAck talk_ack = 13;
+    // Server to device: a push this device's user wasn't in the talk room for, kept for them in a growing blob by the
+    // server's recorder (docs/messaging.md, "Talk buffer"). Queued like an envelope's news: live, and pushed.
+    BufferedTalk buffered_talk = 14;
+    // Device to server: whether this device's user can hear talk now (docs/messaging.md, "Can hear"). Sent when it
+    // changes; the server shows it to contacts in Presence (hear), unless the user hides it (setHearVisible).
+    HearState hear_state = 15;
+    // Server to device: a push of this device's user was kept for members who weren't in the talk room (the sender
+    // sees it as a bubble and can take it back: deleteTalkBuffer). Live only; sent again when the device connects.
+    TalkKept talk_kept = 16;
   }
 }
 
@@ -115,10 +124,17 @@ message Send {
   // In a group Send: the devices the envelope is for, by user, with the registration ids the sender's sessions have
   // (0 skips that check).
   repeated UserDevices group_devices = 5;
+  // Live only (2026-11-23, hen: live typing, a draft as it is written): delivered to the recipient devices that have
+  // /ws open now, never queued and never pushed; a device that isn't connected misses it. The checks are a Send's.
+  bool ephemeral = 6;
+  // Wake only this user's devices (2026-11-28, sharing media): push_kind applies to push_user's devices, and every
+  // other recipient gets no push (the envelope is still queued for them). A phone asking a group's member for the
+  // original of something they shared wakes only that member. Empty: push_kind applies to every recipient.
+  string push_user = 7;
 }
 
 // The kinds of wake-up a Send asks for. The FCM data message carries only the kind's name ("message", "sync",
-// "talk", "call"), nothing else.
+// "talk", "call", "warm", "media"), nothing else.
 enum PushKind {
   // Taken as PUSH_SYNC.
   PUSH_KIND_UNSPECIFIED = 0;
@@ -134,6 +150,14 @@ enum PushKind {
   PUSH_TALK = 4;
   // A ringing call (phase 5b): high priority (notifications on), kept 30 seconds.
   PUSH_CALL = 5;
+  // Someone opened a chat with this user (2026-11-24, hen): the phone joins the chat's talk room quietly, showing
+  // nothing, so a push that follows starts at once. High priority (notifications on), kept 60 seconds. Android may
+  // demote high-priority pushes that end in no notification.
+  PUSH_WARM = 6;
+  // Someone asks for a shared picture's, video's or file's original (2026-11-28, hen: the sender's phone keeps the
+  // only copy and uploads it on request). High priority always, since the phone must start uploading at once (its
+  // upload shows a notification), kept a day.
+  PUSH_MEDIA = 7;
 }
 
 message SendResult {
@@ -199,6 +223,25 @@ message Presence {
   bool online = 2;
   // When offline: when the user was last connected, milliseconds since 1970 (UTC), rounded down to 5 minutes.
   int64 last_seen = 3;
+  // While online: whether they can hear talk now, as their phone last said (HEAR_UNSPECIFIED: not said, or hidden).
+  Hear hear = 4;
+}
+
+// Whether a user can hear a push now (2026-11-25, hen: "who can hear you").
+enum Hear {
+  HEAR_UNSPECIFIED = 0;
+  // Talk plays out loud.
+  HEAR_OK = 1;
+  // The ringer is silent or on vibrate, or the talk or media volume is at 0: pushes are saved for later.
+  HEAR_SILENT = 2;
+  // Do Not Disturb is on.
+  HEAR_DND = 3;
+  // In a phone call.
+  HEAR_IN_CALL = 4;
+}
+
+message HearState {
+  Hear hear = 1;
 }
 
 // A talker's phone takes the floor of one conversation: a contact (peer) or a group (group), one of the two.
@@ -207,6 +250,8 @@ message TalkStart {
   string burst_id = 1;
   string peer = 2;
   string group = 3;
+  // An urgent push (2026-11-25, hen): plays through Do Not Disturb where the listener allowed it for the talker.
+  bool urgent = 4;
 }
 
 message TalkEnd {
@@ -215,6 +260,40 @@ message TalkEnd {
 
 message TalkAck {
   string burst_id = 1;
+}
+
+// A push kept for a member who wasn't in the room: GET /blob/<blob_id> (track records, still encrypted end to end
+// with the talker's room key) as it grows, until it is complete.
+message BufferedTalk {
+  string blob_id = 1;
+  // The talker's LiveKit identity, "user.device".
+  string talker = 2;
+  // The conversation as the receiving device sees it: the talker for one to one, or the group.
+  string peer = 3;
+  string group = 4;
+  // "audio" or "video".
+  string media = 5;
+  // The track's codec (audio/red, audio/opus, video/vp8, video/h264, video/h265).
+  string codec = 6;
+  // When the push began, Unix milliseconds (the server's clock).
+  int64 started_at = 7;
+  // The talker's burst (its floor) this push belongs to, when one is held: the clip id its "clip start" message
+  // names, so the phone plays it as that burst.
+  string burst_id = 8;
+}
+
+// To the talker's devices: the push they said was kept by the server's recorder in blob_id for someone away.
+message TalkKept {
+  string blob_id = 1;
+  // The talker's burst (its floor, the clip id) this belongs to; "" when none was held (the phone uses its newest).
+  string burst_id = 2;
+  // The conversation as the talker sees it: the other user, or the group.
+  string peer = 3;
+  string group = 4;
+  // "audio" or "video".
+  string media = 5;
+  // When the push began, Unix milliseconds (the server's clock).
+  int64 started_at = 6;
 }
 
 message TalkState {
@@ -256,6 +335,8 @@ message TalkState {
   string detail = 9;
   // When the floor was granted, milliseconds since 1970 (UTC).
   int64 started_at = 10;
+  // With STARTED: the talker marked the push urgent (TalkStart.urgent).
+  bool urgent = 11;
 }
 
 // One piece of a clip: AES-256-GCM ciphertext made by the talker's phone with the clip key (its nonce is the index;

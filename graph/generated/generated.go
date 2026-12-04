@@ -148,6 +148,7 @@ type ComplexityRoot struct {
 		DeviceNumber         func(childComplexity int) int
 		DisplayName          func(childComplexity int) int
 		Email                func(childComplexity int) int
+		HearVisible          func(childComplexity int) int
 		IdentityKey          func(childComplexity int) int
 		NotificationsEnabled func(childComplexity int) int
 		PresenceVisible      func(childComplexity int) int
@@ -165,7 +166,9 @@ type ComplexityRoot struct {
 		CreateGroup        func(childComplexity int) int
 		CreateInvite       func(childComplexity int, email *string) int
 		CreateLinkCode     func(childComplexity int) int
+		DeleteAccount      func(childComplexity int) int
 		DeleteGroup        func(childComplexity int, group string) int
+		DeleteTalkBuffer   func(childComplexity int, id string) int
 		EnrollDevice       func(childComplexity int, input model.EnrollDeviceInput) int
 		EnrollWithInvite   func(childComplexity int, input model.InviteEnrollInput) int
 		InviteToGroup      func(childComplexity int, group string, user string) int
@@ -178,6 +181,7 @@ type ComplexityRoot struct {
 		RenewCertificate   func(childComplexity int, csr string, keyProtection model.KeyProtection) int
 		ReplaceIdentityKey func(childComplexity int, identityKey string) int
 		RevokeMyDevice     func(childComplexity int, deviceNumber int) int
+		SetHearVisible     func(childComplexity int, visible bool) int
 		SetPresenceVisible func(childComplexity int, visible bool) int
 		StopRecordingCall  func(childComplexity int, call string, peer *string, group *string) int
 		TalkToken          func(childComplexity int, peer *string, group *string) int
@@ -227,6 +231,7 @@ type ComplexityRoot struct {
 	}
 
 	Presence struct {
+		Hear     func(childComplexity int) int
 		LastSeen func(childComplexity int) int
 		Online   func(childComplexity int) int
 		User     func(childComplexity int) int
@@ -243,6 +248,7 @@ type ComplexityRoot struct {
 		InvitePreview     func(childComplexity int, code string) int
 		Invites           func(childComplexity int) int
 		Me                func(childComplexity int) int
+		MyFiles           func(childComplexity int) int
 		PrekeyBundles     func(childComplexity int, user string, routingToken *string) int
 		PrekeyCount       func(childComplexity int) int
 		Presence          func(childComplexity int, users []string) int
@@ -285,6 +291,17 @@ type ComplexityRoot struct {
 		Signature func(childComplexity int) int
 	}
 
+	StoredFile struct {
+		CreatedAt func(childComplexity int) int
+		Groups    func(childComplexity int) int
+		ID        func(childComplexity int) int
+		Media     func(childComplexity int) int
+		Only      func(childComplexity int) int
+		Peers     func(childComplexity int) int
+		ReadAt    func(childComplexity int) int
+		Size      func(childComplexity int) int
+	}
+
 	TalkToken struct {
 		ExpiresAt func(childComplexity int) int
 		Identity  func(childComplexity int) int
@@ -298,6 +315,7 @@ type MutationResolver interface {
 	EnrollDevice(ctx context.Context, input model.EnrollDeviceInput) (model.EnrollDeviceResult, error)
 	CreateLinkCode(ctx context.Context) (*model.LinkCode, error)
 	RenewCertificate(ctx context.Context, csr string, keyProtection model.KeyProtection) (model.EnrollDeviceResult, error)
+	DeleteAccount(ctx context.Context) (bool, error)
 	CreateGroup(ctx context.Context) (*model.Group, error)
 	InviteToGroup(ctx context.Context, group string, user string) (*model.Group, error)
 	AcceptGroupInvite(ctx context.Context, group string) (*model.Group, error)
@@ -318,7 +336,9 @@ type MutationResolver interface {
 	Unblock(ctx context.Context, user string) (bool, error)
 	RegisterPush(ctx context.Context, token *string, notificationsEnabled bool) (bool, error)
 	SetPresenceVisible(ctx context.Context, visible bool) (bool, error)
+	SetHearVisible(ctx context.Context, visible bool) (bool, error)
 	TalkToken(ctx context.Context, peer *string, group *string) (*model.TalkToken, error)
+	DeleteTalkBuffer(ctx context.Context, id string) (bool, error)
 	CallToken(ctx context.Context, call string, peer *string, group *string) (*model.TalkToken, error)
 	RecordCall(ctx context.Context, call string, peer *string, group *string) (*model.CallRecording, error)
 	StopRecordingCall(ctx context.Context, call string, peer *string, group *string) (*model.CallRecording, error)
@@ -338,6 +358,7 @@ type QueryResolver interface {
 	Blocked(ctx context.Context) ([]string, error)
 	Devices(ctx context.Context) ([]*model.OwnDevice, error)
 	Presence(ctx context.Context, users []string) ([]*model.Presence, error)
+	MyFiles(ctx context.Context) ([]*model.StoredFile, error)
 	CallRecording(ctx context.Context, call string, peer *string, group *string) (*model.CallRecording, error)
 }
 
@@ -737,6 +758,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Me.Email(childComplexity), true
+	case "Me.hearVisible":
+		if e.ComplexityRoot.Me.HearVisible == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Me.HearVisible(childComplexity), true
 	case "Me.identityKey":
 		if e.ComplexityRoot.Me.IdentityKey == nil {
 			break
@@ -857,6 +884,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.CreateLinkCode(childComplexity), true
+	case "Mutation.deleteAccount":
+		if e.ComplexityRoot.Mutation.DeleteAccount == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Mutation.DeleteAccount(childComplexity), true
 	case "Mutation.deleteGroup":
 		if e.ComplexityRoot.Mutation.DeleteGroup == nil {
 			break
@@ -868,6 +901,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.DeleteGroup(childComplexity, args["group"].(string)), true
+	case "Mutation.deleteTalkBuffer":
+		if e.ComplexityRoot.Mutation.DeleteTalkBuffer == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_deleteTalkBuffer_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.DeleteTalkBuffer(childComplexity, args["id"].(string)), true
 	case "Mutation.enrollDevice":
 		if e.ComplexityRoot.Mutation.EnrollDevice == nil {
 			break
@@ -995,6 +1039,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.RevokeMyDevice(childComplexity, args["deviceNumber"].(int)), true
+	case "Mutation.setHearVisible":
+		if e.ComplexityRoot.Mutation.SetHearVisible == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_setHearVisible_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.SetHearVisible(childComplexity, args["visible"].(bool)), true
 	case "Mutation.setPresenceVisible":
 		if e.ComplexityRoot.Mutation.SetPresenceVisible == nil {
 			break
@@ -1200,6 +1255,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.PrekeyCount.RefillBelow(childComplexity), true
 
+	case "Presence.hear":
+		if e.ComplexityRoot.Presence.Hear == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Presence.Hear(childComplexity), true
 	case "Presence.lastSeen":
 		if e.ComplexityRoot.Presence.LastSeen == nil {
 			break
@@ -1295,6 +1356,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.Me(childComplexity), true
+	case "Query.myFiles":
+		if e.ComplexityRoot.Query.MyFiles == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Query.MyFiles(childComplexity), true
 	case "Query.prekeyBundles":
 		if e.ComplexityRoot.Query.PrekeyBundles == nil {
 			break
@@ -1477,6 +1544,55 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.SignedPrekey.Signature(childComplexity), true
+
+	case "StoredFile.createdAt":
+		if e.ComplexityRoot.StoredFile.CreatedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.StoredFile.CreatedAt(childComplexity), true
+	case "StoredFile.groups":
+		if e.ComplexityRoot.StoredFile.Groups == nil {
+			break
+		}
+
+		return e.ComplexityRoot.StoredFile.Groups(childComplexity), true
+	case "StoredFile.id":
+		if e.ComplexityRoot.StoredFile.ID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.StoredFile.ID(childComplexity), true
+	case "StoredFile.media":
+		if e.ComplexityRoot.StoredFile.Media == nil {
+			break
+		}
+
+		return e.ComplexityRoot.StoredFile.Media(childComplexity), true
+	case "StoredFile.only":
+		if e.ComplexityRoot.StoredFile.Only == nil {
+			break
+		}
+
+		return e.ComplexityRoot.StoredFile.Only(childComplexity), true
+	case "StoredFile.peers":
+		if e.ComplexityRoot.StoredFile.Peers == nil {
+			break
+		}
+
+		return e.ComplexityRoot.StoredFile.Peers(childComplexity), true
+	case "StoredFile.readAt":
+		if e.ComplexityRoot.StoredFile.ReadAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.StoredFile.ReadAt(childComplexity), true
+	case "StoredFile.size":
+		if e.ComplexityRoot.StoredFile.Size == nil {
+			break
+		}
+
+		return e.ComplexityRoot.StoredFile.Size(childComplexity), true
 
 	case "TalkToken.expiresAt":
 		if e.ComplexityRoot.TalkToken.ExpiresAt == nil {
@@ -2041,6 +2157,11 @@ extend type Mutation {
   user who hides theirs sees nobody's. Visible unless set. Answers the setting now.
   """
   setPresenceVisible(visible: Boolean!): Boolean!
+  """
+  Shows or hides from its contacts whether the caller's user can hear talk now (Presence.hear: silent, Do Not
+  Disturb, in a call). Shown unless set; hidden only one way. Answers the setting now.
+  """
+  setHearVisible(visible: Boolean!): Boolean!
 }
 
 extend type Query {
@@ -2055,6 +2176,8 @@ extend type Query {
 extend type Me {
   "The user shows their presence to contacts (setPresenceVisible)."
   presenceVisible: Boolean!
+  "The user shows contacts whether they can hear talk now (setHearVisible)."
+  hearVisible: Boolean!
   "The calling device has an FCM token registered (registerPush)."
   pushRegistered: Boolean!
   "The calling device registered notifications as on."
@@ -2072,6 +2195,20 @@ type Presence {
   online: Boolean!
   "When offline: when the user was last connected, rounded down to 5 minutes; null when unknown (not since the server started) or hidden."
   lastSeen: Time
+  "While online: whether they can hear talk now, as their phone last said; null when not said or hidden."
+  hear: Hear
+}
+
+"Whether a user can hear a push now (the HearState frame; docs/messaging.md, \"Can hear\")."
+enum Hear {
+  "Talk plays out loud."
+  OK
+  "The ringer is silent or on vibrate, or the talk or media volume is at 0: pushes are saved for later."
+  SILENT
+  "Do Not Disturb is on."
+  DND
+  "In a phone call."
+  IN_CALL
 }
 `, BuiltIn: false},
 	{Name: "../schema/schema.graphql", Input: `# --- Authentication -----------------------------------------------------------
@@ -2141,6 +2278,13 @@ type Mutation {
   same certificate.
   """
   renewCertificate(csr: String!, keyProtection: KeyProtection!): EnrollDeviceResult!
+  """
+  Deletes the caller's own account (docs/authentication.md, "Deleting an account"), as ptt-server user remove does:
+  the user, all their devices (revoked, their sockets closed), keys, queued envelopes, pairs, blocks, group places,
+  pending invites, and every encrypted blob they made (clips, voice messages, shared files, their streams in saved
+  calls). The phone wipes itself after. NOT_ENROLLED for a certificate made outside enrollment.
+  """
+  deleteAccount: Boolean!
 }
 
 input EnrollDeviceInput {
@@ -2225,6 +2369,13 @@ extend type Mutation {
   """
   talkToken(peer: String, group: ID): TalkToken!
   """
+  Deletes a push the server's recorder kept for members who weren't in the talk room (docs/messaging.md, "Talk
+  buffer"), at once, whoever has or hasn't read it: only its talker may (2026-11-25, hen: the sender can take back a
+  push nobody heard live yet). The phones that already have it are told by an end-to-end delete, like a message's.
+  NOT_FOUND when there is no such buffer of the caller's.
+  """
+  deleteTalkBuffer(id: ID!): Boolean!
+  """
   A token to join call's own LiveKit room (phase 6, video calls), in the conversation with peer or group, after the
   same checks; call is 32 hex digits the caller's phone made and sent in its encrypted call invite, with the call's
   fresh media key. The first callToken binds the id to its conversation (INVALID for another one). The room takes at
@@ -2232,6 +2383,33 @@ extend type Mutation {
   (recordCall). LIVE_OFF without LiveKit.
   """
   callToken(call: ID!, peer: String, group: ID): TalkToken!
+}
+
+extend type Query {
+  """
+  The files the caller made that the server keeps (voice messages, attachments, shared pictures' previews and
+  originals), uploaded whole, the biggest first: the phone's Settings › Storage › On the server (2026-11-30, hen).
+  Still encrypted end to end; the phone knows from its own messages what each one is. Its maker deletes one with
+  DELETE /blob/<id>.
+  """
+  myFiles: [StoredFile!]!
+}
+
+"A file the caller made, as the server keeps it."
+type StoredFile {
+  id: ID!
+  "Its size in bytes."
+  size: Int!
+  createdAt: Time!
+  "When someone last opened it (noted at most hourly), if anyone did."
+  readAt: Time
+  "The conversations it can be read in: the other user of a one-to-one conversation, or a group's id."
+  peers: [String!]!
+  groups: [ID!]!
+  "A shared original (?keep=media)."
+  media: Boolean!
+  "The only copy: the maker's phone keeps none, so the server never deletes it to make room (?only=true)."
+  only: Boolean!
 }
 
 extend type ServerInfo {
@@ -2511,6 +2689,8 @@ func (ec *executionContext) childFields_Me(ctx context.Context, field graphql.Co
 		return ec.fieldContext_Me_identityKey(ctx, field)
 	case "presenceVisible":
 		return ec.fieldContext_Me_presenceVisible(ctx, field)
+	case "hearVisible":
+		return ec.fieldContext_Me_hearVisible(ctx, field)
 	case "pushRegistered":
 		return ec.fieldContext_Me_pushRegistered(ctx, field)
 	case "notificationsEnabled":
@@ -2607,6 +2787,8 @@ func (ec *executionContext) childFields_Presence(ctx context.Context, field grap
 		return ec.fieldContext_Presence_online(ctx, field)
 	case "lastSeen":
 		return ec.fieldContext_Presence_lastSeen(ctx, field)
+	case "hear":
+		return ec.fieldContext_Presence_hear(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type Presence", field.Name)
 }
@@ -2681,6 +2863,28 @@ func (ec *executionContext) childFields_SignedPrekey(ctx context.Context, field 
 		return ec.fieldContext_SignedPrekey_signature(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type SignedPrekey", field.Name)
+}
+
+func (ec *executionContext) childFields_StoredFile(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "id":
+		return ec.fieldContext_StoredFile_id(ctx, field)
+	case "size":
+		return ec.fieldContext_StoredFile_size(ctx, field)
+	case "createdAt":
+		return ec.fieldContext_StoredFile_createdAt(ctx, field)
+	case "readAt":
+		return ec.fieldContext_StoredFile_readAt(ctx, field)
+	case "peers":
+		return ec.fieldContext_StoredFile_peers(ctx, field)
+	case "groups":
+		return ec.fieldContext_StoredFile_groups(ctx, field)
+	case "media":
+		return ec.fieldContext_StoredFile_media(ctx, field)
+	case "only":
+		return ec.fieldContext_StoredFile_only(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type StoredFile", field.Name)
 }
 
 func (ec *executionContext) childFields_TalkToken(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -2943,6 +3147,20 @@ func (ec *executionContext) field_Mutation_deleteGroup_args(ctx context.Context,
 	return args, nil
 }
 
+func (ec *executionContext) field_Mutation_deleteTalkBuffer_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "id",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNID2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["id"] = arg0
+	return args, nil
+}
+
 func (ec *executionContext) field_Mutation_enrollDevice_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -3166,6 +3384,20 @@ func (ec *executionContext) field_Mutation_revokeMyDevice_args(ctx context.Conte
 		return nil, err
 	}
 	args["deviceNumber"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_setHearVisible_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "visible",
+		func(ctx context.Context, v any) (bool, error) {
+			return ec.unmarshalNBoolean2bool(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["visible"] = arg0
 	return args, nil
 }
 
@@ -4975,6 +5207,29 @@ func (ec *executionContext) fieldContext_Me_presenceVisible(_ context.Context, f
 	return graphql.NewScalarFieldContext("Me", field, false, false, errors.New("field of type Boolean does not have child fields"))
 }
 
+func (ec *executionContext) _Me_hearVisible(ctx context.Context, field graphql.CollectedField, obj *model.Me) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Me_hearVisible(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.HearVisible, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Me_hearVisible(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("Me", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
 func (ec *executionContext) _Me_pushRegistered(ctx context.Context, field graphql.CollectedField, obj *model.Me) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -5152,6 +5407,29 @@ func (ec *executionContext) fieldContext_Mutation_renewCertificate(ctx context.C
 		return fc, err
 	}
 	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_deleteAccount(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_deleteAccount(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Mutation().DeleteAccount(ctx)
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_deleteAccount(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("Mutation", field, true, true, errors.New("field of type Boolean does not have child fields"))
 }
 
 func (ec *executionContext) _Mutation_createGroup(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
@@ -6023,6 +6301,50 @@ func (ec *executionContext) fieldContext_Mutation_setPresenceVisible(ctx context
 	return fc, nil
 }
 
+func (ec *executionContext) _Mutation_setHearVisible(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_setHearVisible(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().SetHearVisible(ctx, fc.Args["visible"].(bool))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_setHearVisible(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_setHearVisible_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Mutation_talkToken(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -6061,6 +6383,50 @@ func (ec *executionContext) fieldContext_Mutation_talkToken(ctx context.Context,
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Mutation_talkToken_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_deleteTalkBuffer(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_deleteTalkBuffer(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().DeleteTalkBuffer(ctx, fc.Args["id"].(string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_deleteTalkBuffer(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_deleteTalkBuffer_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -6854,6 +7220,29 @@ func (ec *executionContext) fieldContext_Presence_lastSeen(_ context.Context, fi
 	return graphql.NewScalarFieldContext("Presence", field, false, false, errors.New("field of type Time does not have child fields"))
 }
 
+func (ec *executionContext) _Presence_hear(ctx context.Context, field graphql.CollectedField, obj *model.Presence) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Presence_hear(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Hear, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *model.Hear) graphql.Marshaler {
+			return ec.marshalOHear2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐHear(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_Presence_hear(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("Presence", field, false, false, errors.New("field of type Hear does not have child fields"))
+}
+
 func (ec *executionContext) _Query_enrollmentPreview(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -7331,6 +7720,38 @@ func (ec *executionContext) fieldContext_Query_presence(ctx context.Context, fie
 	if fc.Args, err = ec.field_Query_presence_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_myFiles(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_myFiles(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Query().MyFiles(ctx)
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*model.StoredFile) graphql.Marshaler {
+			return ec.marshalNStoredFile2ᚕᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐStoredFileᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_myFiles(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_StoredFile(ctx, field)
+		},
 	}
 	return fc, nil
 }
@@ -8014,6 +8435,190 @@ func (ec *executionContext) _SignedPrekey_signature(ctx context.Context, field g
 }
 func (ec *executionContext) fieldContext_SignedPrekey_signature(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("SignedPrekey", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _StoredFile_id(ctx context.Context, field graphql.CollectedField, obj *model.StoredFile) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_StoredFile_id(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ID, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNID2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_StoredFile_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("StoredFile", field, false, false, errors.New("field of type ID does not have child fields"))
+}
+
+func (ec *executionContext) _StoredFile_size(ctx context.Context, field graphql.CollectedField, obj *model.StoredFile) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_StoredFile_size(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Size, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_StoredFile_size(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("StoredFile", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _StoredFile_createdAt(ctx context.Context, field graphql.CollectedField, obj *model.StoredFile) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_StoredFile_createdAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.CreatedAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v time.Time) graphql.Marshaler {
+			return ec.marshalNTime2timeᚐTime(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_StoredFile_createdAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("StoredFile", field, false, false, errors.New("field of type Time does not have child fields"))
+}
+
+func (ec *executionContext) _StoredFile_readAt(ctx context.Context, field graphql.CollectedField, obj *model.StoredFile) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_StoredFile_readAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ReadAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *time.Time) graphql.Marshaler {
+			return ec.marshalOTime2ᚖtimeᚐTime(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_StoredFile_readAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("StoredFile", field, false, false, errors.New("field of type Time does not have child fields"))
+}
+
+func (ec *executionContext) _StoredFile_peers(ctx context.Context, field graphql.CollectedField, obj *model.StoredFile) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_StoredFile_peers(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Peers, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []string) graphql.Marshaler {
+			return ec.marshalNString2ᚕstringᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_StoredFile_peers(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("StoredFile", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _StoredFile_groups(ctx context.Context, field graphql.CollectedField, obj *model.StoredFile) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_StoredFile_groups(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Groups, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []string) graphql.Marshaler {
+			return ec.marshalNID2ᚕstringᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_StoredFile_groups(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("StoredFile", field, false, false, errors.New("field of type ID does not have child fields"))
+}
+
+func (ec *executionContext) _StoredFile_media(ctx context.Context, field graphql.CollectedField, obj *model.StoredFile) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_StoredFile_media(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Media, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_StoredFile_media(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("StoredFile", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _StoredFile_only(ctx context.Context, field graphql.CollectedField, obj *model.StoredFile) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_StoredFile_only(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Only, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_StoredFile_only(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("StoredFile", field, false, false, errors.New("field of type Boolean does not have child fields"))
 }
 
 func (ec *executionContext) _TalkToken_token(ctx context.Context, field graphql.CollectedField, obj *model.TalkToken) (ret graphql.Marshaler) {
@@ -10438,6 +11043,11 @@ func (ec *executionContext) _Me(ctx context.Context, sel ast.SelectionSet, obj *
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "hearVisible":
+			out.Values[i] = ec._Me_hearVisible(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "pushRegistered":
 			out.Values[i] = ec._Me_pushRegistered(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -10507,6 +11117,13 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 		case "renewCertificate":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_renewCertificate(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "deleteAccount":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_deleteAccount(ctx, field)
 			})
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
@@ -10651,9 +11268,23 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "setHearVisible":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_setHearVisible(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "talkToken":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_talkToken(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "deleteTalkBuffer":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_deleteTalkBuffer(ctx, field)
 			})
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
@@ -11037,6 +11668,8 @@ func (ec *executionContext) _Presence(ctx context.Context, sel ast.SelectionSet,
 			}
 		case "lastSeen":
 			out.Values[i] = ec._Presence_lastSeen(ctx, field, obj)
+		case "hear":
+			out.Values[i] = ec._Presence_hear(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -11362,6 +11995,28 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 			}
 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "myFiles":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_myFiles(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
 		case "callRecording":
 			field := field
 
@@ -11636,6 +12291,77 @@ func (ec *executionContext) _SignedPrekey(ctx context.Context, sel ast.Selection
 			}
 		case "signature":
 			out.Values[i] = ec._SignedPrekey_signature(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var storedFileImplementors = []string{"StoredFile"}
+
+func (ec *executionContext) _StoredFile(ctx context.Context, sel ast.SelectionSet, obj *model.StoredFile) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, storedFileImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("StoredFile")
+		case "id":
+			out.Values[i] = ec._StoredFile_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "size":
+			out.Values[i] = ec._StoredFile_size(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "createdAt":
+			out.Values[i] = ec._StoredFile_createdAt(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "readAt":
+			out.Values[i] = ec._StoredFile_readAt(ctx, field, obj)
+		case "peers":
+			out.Values[i] = ec._StoredFile_peers(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "groups":
+			out.Values[i] = ec._StoredFile_groups(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "media":
+			out.Values[i] = ec._StoredFile_media(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "only":
+			out.Values[i] = ec._StoredFile_only(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -12243,6 +12969,36 @@ func (ec *executionContext) marshalNID2string(ctx context.Context, sel ast.Selec
 	return res
 }
 
+func (ec *executionContext) unmarshalNID2ᚕstringᚄ(ctx context.Context, v any) ([]string, error) {
+	var vSlice []any
+	vSlice = graphql.CoerceList(v)
+	var err error
+	res := make([]string, len(vSlice))
+	for i := range vSlice {
+		ctx := graphql.WithPathContext(ctx, graphql.NewPathWithIndex(i))
+		res[i], err = ec.unmarshalNID2string(ctx, vSlice[i])
+		if err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
+}
+
+func (ec *executionContext) marshalNID2ᚕstringᚄ(ctx context.Context, sel ast.SelectionSet, v []string) graphql.Marshaler {
+	ret := make(graphql.Array, len(v))
+	for i := range v {
+		ret[i] = ec.marshalNID2string(ctx, sel, v[i])
+	}
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
 func (ec *executionContext) unmarshalNInt2int(ctx context.Context, v any) (int, error) {
 	res, err := graphql.UnmarshalInt(v)
 	return res, graphql.ErrorOnPath(ctx, err)
@@ -12588,6 +13344,32 @@ func (ec *executionContext) unmarshalNSignedPrekeyInput2ᚖgithubᚗcomᚋchenco
 	return &res, graphql.ErrorOnPath(ctx, err)
 }
 
+func (ec *executionContext) marshalNStoredFile2ᚕᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐStoredFileᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.StoredFile) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNStoredFile2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐStoredFile(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNStoredFile2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐStoredFile(ctx context.Context, sel ast.SelectionSet, v *model.StoredFile) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._StoredFile(ctx, sel, v)
+}
+
 func (ec *executionContext) unmarshalNString2string(ctx context.Context, v any) (string, error) {
 	res, err := graphql.UnmarshalString(v)
 	return res, graphql.ErrorOnPath(ctx, err)
@@ -12845,6 +13627,22 @@ func (ec *executionContext) marshalOBoolean2ᚖbool(ctx context.Context, sel ast
 	_ = ctx
 	res := graphql.MarshalBoolean(*v)
 	return res
+}
+
+func (ec *executionContext) unmarshalOHear2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐHear(ctx context.Context, v any) (*model.Hear, error) {
+	if v == nil {
+		return nil, nil
+	}
+	var res = new(model.Hear)
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalOHear2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐHear(ctx context.Context, sel ast.SelectionSet, v *model.Hear) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return v
 }
 
 func (ec *executionContext) unmarshalOID2ᚖstring(ctx context.Context, v any) (*string, error) {

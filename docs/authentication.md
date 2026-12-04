@@ -64,7 +64,14 @@ Removed user hen and revoked 1 of its devices
   the same.
 - `users.json` also keeps each user's public identity key (`identity_key`), set by the first device's
   `uploadPrekeys` ([messaging.md](messaging.md)). `user remove` drops it with the user, and the user's pairs, blocks,
-  prekeys and queued envelopes go too.
+  prekeys and queued envelopes go too, and every encrypted blob they made (`blobs.Store.ForgetUser`, 2026-11-30, hen:
+  deleting an account must really delete its data): their clips, voice messages and shared files, their own streams
+  in saved calls and kept pushes (by the LiveKit identity), and their place among a kept push's listeners. Files a
+  contact sent them stay the contact's. The revoked certificates' serials stay in `devices.revoked.json`, so the
+  certificates stay refused.
+- **Deleting an account** (Google Play asks for it in the app): `deleteAccount` from any enrolled device of the user
+  does exactly what `user remove` does (`server.deleteUser`), then the phone wipes itself. NOT_ENROLLED for a
+  certificate made outside enrollment.
 - `presence_hidden` is set when the user hides their presence from contacts (`setPresenceVisible`;
   [messaging.md](messaging.md), "Presence").
 
@@ -118,6 +125,11 @@ only the address it went to. So a device enrolls only by a link its user receive
 - The mail holds the same `ptt://enroll?code=…&server=…&fingerprint=…&key=…&address=…` link as the QR code (below),
   built by the running server from its own discovery (`enrollmail.go`), and the server, id and code to type when the
   mail app doesn't open `ptt://` links. The app's Enroll screen takes the link pasted (its Paste button).
+- The link to tap is its web form (2026-11-24, hen: Gmail drops `ptt://` links):
+  `https://chencohensolutions.github.io/push-to-talk-server-go/enroll#code=…&server=…`, the server repo's GitHub Pages. The
+  words after `#` are the `ptt://` link's own and never reach GitHub (a browser keeps the fragment); the page opens
+  Talk with them ("Open in Talk", an Android intent with the latest release as its fallback), and the app reads the
+  web form as the `ptt://` link too (its AppLinks). The `ptt://` link stays in the mail below it.
 - The code is the same one-time, 10-minute code, kept hashed in memory. If the mail can't be sent, the code is
   dropped at once and the command says why (no `mail-login` yet, or the grant was revoked).
 - A user without an email gets no code: `enroll-code` says to give it one with `user email`.
@@ -332,6 +344,10 @@ pinned key) at any address. See the client repo's docs.
   "groups_file": "groups.json",                 // optional (default): who is in which group (messaging.md)
   "blob_dir": "blobs",                          // optional (default): clips and attachments, ciphertext
   "blob_days": 30,                              // optional (default): how long they are kept
+  "max_blob_mb": 20480,                         // optional (default): the largest file a phone may upload
+  "media_days": -1,                             // optional (default): days shared media is kept; -1 forever
+  "media_total_gb": 1024,                       // optional (default): all blobs, the least fetched go first
+  "min_free_gb": 10,                            // optional (default): uploads leave this much disk free (-1: off)
   "database_file": "ptt.db",                    // optional (default): prekeys and the message queue
   "queue_days": 30,                             // optional (default): how long an envelope waits for its device
   "admin_addr": "127.0.0.1:8082",               // optional (default), must be loopback

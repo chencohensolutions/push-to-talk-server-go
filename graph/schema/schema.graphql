@@ -65,6 +65,13 @@ type Mutation {
   same certificate.
   """
   renewCertificate(csr: String!, keyProtection: KeyProtection!): EnrollDeviceResult!
+  """
+  Deletes the caller's own account (docs/authentication.md, "Deleting an account"), as ptt-server user remove does:
+  the user, all their devices (revoked, their sockets closed), keys, queued envelopes, pairs, blocks, group places,
+  pending invites, and every encrypted blob they made (clips, voice messages, shared files, their streams in saved
+  calls). The phone wipes itself after. NOT_ENROLLED for a certificate made outside enrollment.
+  """
+  deleteAccount: Boolean!
 }
 
 input EnrollDeviceInput {

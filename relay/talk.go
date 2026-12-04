@@ -47,6 +47,7 @@ type burst struct {
 	started   time.Time
 	next      uint32 // the index the next segment must have
 	ended     bool   // the floor is let go
+	urgent    bool   // TalkStart.urgent, passed on in STARTED
 	acked     map[store.Device]bool
 	timers    []*time.Timer
 }
@@ -135,6 +136,30 @@ func (r *Relay) live(d store.Device, frame *pb.Frame) bool {
 	}
 }
 
+// liveBytes is live for a frame already marshalled (an ephemeral Send's envelope).
+func (r *Relay) liveBytes(d store.Device, data []byte) bool {
+	r.mu.Lock()
+	c := r.conns[d]
+	r.mu.Unlock()
+	if c == nil {
+		return false
+	}
+	select {
+	case c.live <- data:
+		return true
+	default:
+		return false
+	}
+}
+
+// dropBurst ends a burst whose segment was refused (2026-11-23, hen: "something is blocking calling and sending"):
+// the clip can't go on, so its floor goes now (DROPPED) instead of being held until MaxBurst. err is the refusal's.
+func (r *Relay) dropBurst(b *burst, err error) error {
+	log.Printf("Talk: %s.%d's burst %s dropped: a segment was refused", b.talker.User, b.talker.Number, b.id)
+	r.endFloor(b, pb.TalkState_DROPPED)
+	return err
+}
+
 func talkFrame(s *pb.TalkState) *pb.Frame { return &pb.Frame{Kind: &pb.Frame_TalkState{TalkState: s}} }
 
 // talkStart answers a TalkStart from c's device.
@@ -157,6 +182,9 @@ func (r *Relay) talkStart(ctx context.Context, c *conn, start *pb.TalkStart) err
 		return refuse(status, detail)
 	}
 	key := floorKey(from.User, start.GetPeer(), start.GetGroup())
+	// Everyone may talk at once (2026-11-25, hen: one to one "both parties to be able to transmit simultaneously";
+	// then "no 'Waiting for' anywhere", groups too): each talker has a floor of their own.
+	key += ">" + from.User
 
 	r.talkMu.Lock()
 	if b := r.bursts[start.GetBurstId()]; b != nil {
@@ -180,7 +208,7 @@ func (r *Relay) talkStart(ctx context.Context, c *conn, start *pb.TalkStart) err
 		return refuse(pb.SendResult_INVALID, "this burst id was used")
 	}
 	b := &burst{id: start.GetBurstId(), key: key, talker: from, peer: start.GetPeer(), group: start.GetGroup(),
-		listeners: listeners, started: r.Now(), acked: map[store.Device]bool{}}
+		listeners: listeners, started: r.Now(), acked: map[store.Device]bool{}, urgent: start.GetUrgent()}
 	r.floors[key] = b
 	r.bursts[b.id] = b
 	b.timers = append(b.timers, time.AfterFunc(MaxBurst, func() { r.endFloor(b, pb.TalkState_TIMEOUT) }))
@@ -193,7 +221,7 @@ func (r *Relay) talkStart(ctx context.Context, c *conn, start *pb.TalkStart) err
 	}
 	for _, l := range listeners {
 		started := &pb.TalkState{Event: pb.TalkState_STARTED, BurstId: b.id, TalkerUser: from.User,
-			TalkerDevice: uint32(from.Number), Peer: l.peer, Group: b.group, StartedAt: b.started.UnixMilli()}
+			TalkerDevice: uint32(from.Number), Peer: l.peer, Group: b.group, StartedAt: b.started.UnixMilli(), Urgent: b.urgent}
 		if !r.live(l.device, talkFrame(started)) {
 			r.Push.Queued(l.device, push.Talk)
 			continue
@@ -237,15 +265,15 @@ func (r *Relay) clipSegment(ctx context.Context, c *conn, seg *pb.ClipSegment) e
 		return refuse("no burst of this device has this id")
 	case seg.GetIndex() != b.next:
 		r.talkMu.Unlock()
-		return refuse("segments go in order, with no gaps")
+		return r.dropBurst(b, refuse("segments go in order, with no gaps"))
 	case len(seg.GetCiphertext()) == 0 || len(seg.GetCiphertext()) > MaxSegmentBytes:
 		r.talkMu.Unlock()
-		return refuse("a segment holds 1 byte to 16 KB")
+		return r.dropBurst(b, refuse("a segment holds 1 byte to 16 KB"))
 	}
 	record, _ := proto.Marshal(&pb.ClipSegment{Index: seg.GetIndex(), Last: seg.GetLast(), Ciphertext: seg.GetCiphertext()})
 	if err := r.Blobs.AppendRecord(b.id, record, seg.GetLast()); err != nil {
 		r.talkMu.Unlock()
-		return refuse("the clip can't take it: " + err.Error())
+		return r.dropBurst(b, refuse("the clip can't take it: "+err.Error()))
 	}
 	b.next++
 	listeners := b.listeners

@@ -136,6 +136,8 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	go r.deliver(ctx, c)
 	go keepAlive(ctx, c)
 	go liveWriter(ctx, c)
+	// Pushes kept for this user while the device was away: told now (TellUnread).
+	go r.TellUnread(c.device)
 	err = r.read(ctx, c)
 	if status := websocket.CloseStatus(err); status == -1 && !errors.Is(err, context.Canceled) {
 		log.Printf("/ws: device %d of %s: %v", c.device.Number, c.device.User, err)
@@ -259,8 +261,10 @@ func (r *Relay) read(ctx context.Context, c *conn) error {
 			r.talkEnd(c, f.TalkEnd)
 		case *pb.Frame_TalkAck:
 			r.talkAck(c, f.TalkAck)
+		case *pb.Frame_HearState:
+			r.setHear(c.device.User, f.HearState.GetHear())
 		default:
-			c.ws.Close(websocket.StatusPolicyViolation, "a device sends Send, Ack, Ping, Pong and the talk frames")
+			c.ws.Close(websocket.StatusPolicyViolation, "a device sends Send, Ack, Ping, Pong, HearState and the talk frames")
 			return nil
 		}
 	}
