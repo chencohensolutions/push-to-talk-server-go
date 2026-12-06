@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chencohensolutions/push-to-talk-server-go/auth"
 	pb "github.com/chencohensolutions/push-to-talk-server-go/proto/pttv1"
@@ -341,5 +342,56 @@ func TestARemovedUsersInvitesGo(t *testing.T) {
 	env.addUser(t, "hen")
 	if _, problem := env.createInvite(t, env.phone(t, "hen"), ""); problem != "" {
 		t.Fatalf("an invite from hen added again: %s", problem)
+	}
+}
+
+// The app's invite (2026-12-06): the friend's name and email typed by the inviter, working 24 hours; the join screen
+// starts from the name in the preview. Once the friend joined, the inviter may take them out again ("Not Dana?
+// Remove"), and nobody else may.
+func TestAnInviteWithANameAndRemovingWhoJoined(t *testing.T) {
+	env := newTestEnv(t)
+	env.addUser(t, "hen")
+	env.addUser(t, "avi")
+	hen := env.phone(t, "hen")
+	avi := env.phone(t, "avi")
+	r := env.graphql(t, hen.client, `mutation { createInvite(email: "dana@example.com", name: " Dana ", hours: 24) { code passcode invite { name createdAt expiresAt } } }`, nil)
+	var made struct {
+		Code, Passcode string
+		Invite         struct {
+			Name                 string
+			CreatedAt, ExpiresAt time.Time
+		}
+	}
+	json.Unmarshal(r.Data["createInvite"], &made)
+	if len(r.Errors) > 0 || made.Invite.Name != "Dana" || made.Invite.ExpiresAt.Sub(made.Invite.CreatedAt) != 24*time.Hour {
+		t.Fatalf("createInvite = %s %+v", r.Data["createInvite"], r.Errors)
+	}
+	preview := env.anonymous(t, `query($c: String!) { invitePreview(code: $c) { ... on InvitePreview { inviter email name } } }`,
+		map[string]any{"c": made.Code}, "invitePreview")
+	if preview != `{"inviter":"hen","email":"dana@example.com","name":"Dana"}` {
+		t.Fatalf("preview = %s", preview)
+	}
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if got := env.enrollWithInvite(t, redeem{code: made.Code, passcode: made.Passcode, email: "dana@example.com", name: "Dana"}, key); got.Device.User != "dana" {
+		t.Fatalf("enrollWithInvite = %+v", got)
+	}
+	remove := `mutation($u: String!) { removeInvitedUser(user: $u) }`
+	if code := errorCode(env.graphql(t, avi.client, remove, map[string]any{"u": "dana"})); code != "NOT_YOURS" {
+		t.Fatalf("avi removing dana: %q", code)
+	}
+	if code := errorCode(env.graphql(t, hen.client, remove, map[string]any{"u": "avi"})); code != "NOT_YOURS" {
+		t.Fatalf("hen removing avi, who wasn't invited: %q", code)
+	}
+	if r := env.graphql(t, hen.client, remove, map[string]any{"u": "dana"}); string(r.Data["removeInvitedUser"]) != "true" {
+		t.Fatalf("hen removing dana: %s %+v", r.Data["removeInvitedUser"], r.Errors)
+	}
+	if env.users.Find("dana") != nil {
+		t.Fatal("dana is still a user")
+	}
+	// An hours past 7 days is 7 days.
+	r = env.graphql(t, hen.client, `mutation { createInvite(hours: 1000) { invite { createdAt expiresAt } } }`, nil)
+	json.Unmarshal(r.Data["createInvite"], &made)
+	if made.Invite.ExpiresAt.Sub(made.Invite.CreatedAt) != 7*24*time.Hour {
+		t.Fatalf("hours 1000: %s", r.Data["createInvite"])
 	}
 }

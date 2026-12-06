@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/chencohensolutions/push-to-talk-server-go/auth"
 	"github.com/chencohensolutions/push-to-talk-server-go/enroll"
@@ -19,7 +20,7 @@ import (
 )
 
 // CreateInvite is the resolver for the createInvite field.
-func (r *mutationResolver) CreateInvite(ctx context.Context, email *string) (*model.CreatedInvite, error) {
+func (r *mutationResolver) CreateInvite(ctx context.Context, email *string, name *string, hours *int) (*model.CreatedInvite, error) {
 	d, err := r.caller(ctx)
 	if err != nil {
 		return nil, err
@@ -31,7 +32,14 @@ func (r *mutationResolver) CreateInvite(ctx context.Context, email *string) (*mo
 	if email != nil {
 		address = *email
 	}
-	created, code, passcode, err := r.Invites.Create(d.User, address)
+	friend, ttl := "", time.Duration(0)
+	if name != nil {
+		friend = *name
+	}
+	if hours != nil {
+		ttl = time.Duration(*hours) * time.Hour
+	}
+	created, code, passcode, err := r.Invites.Create(d.User, address, friend, ttl)
 	switch {
 	case errors.Is(err, invite.ErrInvalidEmail):
 		return nil, coded(CodeInvalidEmail, "%v", err)
@@ -114,6 +122,22 @@ func (r *mutationResolver) AcceptInvite(ctx context.Context, code string) (model
 	return *pairingModel(pairing), nil
 }
 
+// RemoveInvitedUser is the resolver for the removeInvitedUser field.
+func (r *mutationResolver) RemoveInvitedUser(ctx context.Context, user string) (bool, error) {
+	d, err := r.caller(ctx)
+	if err != nil {
+		return false, err
+	}
+	if r.Invites == nil || r.DeleteUser == nil || !r.Invites.CanRemove(d.User, user) {
+		return false, coded(CodeNotYours, "%v", invite.ErrNotYours)
+	}
+	if err := r.DeleteUser(user); err != nil {
+		return false, err
+	}
+	log.Printf("Invite: %s removed %s, who joined by their invite", d.User, user)
+	return true, nil
+}
+
 // Invites is the resolver for the invites field.
 func (r *queryResolver) Invites(ctx context.Context) ([]*model.Invite, error) {
 	d, err := r.caller(ctx)
@@ -140,5 +164,5 @@ func (r *queryResolver) InvitePreview(ctx context.Context, code string) (model.I
 		return model.InviteRejected{Reason: model.InviteRejectedReason(rejection)}, nil
 	}
 	return model.InvitePreview{Inviter: preview.Inviter, InviterDisplayName: nonEmpty(preview.InviterDisplayName),
-		Email: nonEmpty(preview.Email), ExpiresAt: preview.ExpiresAt}, nil
+		Email: nonEmpty(preview.Email), Name: nonEmpty(preview.Name), ExpiresAt: preview.ExpiresAt}, nil
 }

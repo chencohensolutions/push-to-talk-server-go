@@ -49,6 +49,8 @@ const (
 	CodeInvitesOff = "INVITES_OFF"
 	// CodeInvalidEmail: createInvite with something that isn't one plain email address.
 	CodeInvalidEmail = "INVALID_EMAIL"
+	// CodeNotYours: removeInvitedUser of a user who didn't join by the caller's invite in the last 7 days.
+	CodeNotYours = "NOT_YOURS"
 )
 
 // Codes of the push and presence fields (push.graphql).

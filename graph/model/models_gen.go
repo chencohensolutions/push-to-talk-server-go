@@ -138,7 +138,9 @@ type Invite struct {
 	// A short id, to cancel it by.
 	ID string `json:"id"`
 	// The address only it may be redeemed with; null for whoever opens it.
-	Email     *string   `json:"email,omitempty"`
+	Email *string `json:"email,omitempty"`
+	// The friend's name as the inviter typed it; null when none was given.
+	Name      *string   `json:"name,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 	ExpiresAt time.Time `json:"expiresAt"`
 }
@@ -178,7 +180,9 @@ type InvitePreview struct {
 	Inviter            string  `json:"inviter"`
 	InviterDisplayName *string `json:"inviterDisplayName,omitempty"`
 	// The address the invite is for; null for anyone.
-	Email     *string   `json:"email,omitempty"`
+	Email *string `json:"email,omitempty"`
+	// The friend's name as the inviter typed it, for the join screen's name field; null when none was given.
+	Name      *string   `json:"name,omitempty"`
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
