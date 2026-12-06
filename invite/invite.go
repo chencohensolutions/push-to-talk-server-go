@@ -28,8 +28,11 @@ import (
 )
 
 const (
-	// TTL is how long an invite link works: long enough to send it over a chat and have it opened.
+	// TTL is how long an invite link works at most, and by default: long enough to send it over a chat and have it
+	// opened. The app asks for 24 hours (2026-12-06, hen), since its link now carries the passcode.
 	TTL = 7 * 24 * time.Hour
+	// MinTTL is the shortest an invite can be asked to work.
+	MinTTL = time.Hour
 	// MaxPending is how many unused invites one user may have at once.
 	MaxPending = 5
 	// usedKept is how long a used or expired invite stays in the file, for `invites` and the log.
@@ -45,6 +48,8 @@ type Invite struct {
 	InvitedBy string `json:"invited_by"`
 	// The email the invite is for, lower case; empty when it is for whoever opens it.
 	Email string `json:"email,omitempty"`
+	// The friend's name as the inviter typed it, for the friend's join screen to start from; empty when none was given.
+	Name string `json:"name,omitempty"`
 	// The SHA-256 (hex) of "<id>/<six digits>": the passcode the inviter's phone sends beside the link.
 	PasscodeHash string `json:"passcode_hash,omitempty"`
 	// The same, as invites made before 2026-11-22 kept it (only for those with an email); Open moves it over.
@@ -94,10 +99,14 @@ func Open(path string, now func() time.Time) (*Store, error) {
 // ErrTooMany is Create from a user with MaxPending unused invites.
 var ErrTooMany = fmt.Errorf("at most %d invites at once: cancel one, or wait for one to be used or expire", MaxPending)
 
-// Create makes an invite from by, for email when it isn't empty (lower-cased; NormalizeEmail checks it), and returns
-// it with its code (128 random bits, base64url, 22 characters) and its passcode (six random digits), which the
-// inviter's phone sends to the friend.
-func (s *Store) Create(by, email string) (Invite, string, string, error) {
+// Create makes an invite from by, for email when it isn't empty (lower-cased; NormalizeEmail checks it), named name,
+// working for ttl (TTL when 0, kept between MinTTL and TTL), and returns it with its code (128 random bits,
+// base64url, 22 characters) and its passcode (six random digits), which the inviter's phone sends to the friend.
+func (s *Store) Create(by, email, name string, ttl time.Duration) (Invite, string, string, error) {
+	if ttl <= 0 || ttl > TTL {
+		ttl = TTL
+	}
+	ttl = max(ttl, MinTTL)
 	raw := make([]byte, 16)
 	rand.Read(raw)
 	code := base64.RawURLEncoding.EncodeToString(raw)
@@ -105,8 +114,8 @@ func (s *Store) Create(by, email string) (Invite, string, string, error) {
 	rand.Read(id)
 	now := s.now().UTC()
 	passcode := newPasscode()
-	invite := Invite{ID: hex.EncodeToString(id), CodeHash: hashCode(code), InvitedBy: by, Email: email,
-		CreatedAt: now, ExpiresAt: now.Add(TTL)}
+	invite := Invite{ID: hex.EncodeToString(id), CodeHash: hashCode(code), InvitedBy: by, Email: email, Name: name,
+		CreatedAt: now, ExpiresAt: now.Add(ttl)}
 	invite.PasscodeHash = hashCode(invite.ID + "/" + passcode)
 	s.mu.Lock()
 	defer s.mu.Unlock()
