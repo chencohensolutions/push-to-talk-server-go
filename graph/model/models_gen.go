@@ -30,6 +30,10 @@ type InvitePreviewResult interface {
 	IsInvitePreviewResult()
 }
 
+type SignInRequestResult interface {
+	IsSignInRequestResult()
+}
+
 type AppRelease struct {
 	// The release's tag: v1.0.3.
 	Tag string `json:"tag"`
@@ -140,7 +144,9 @@ type Invite struct {
 	// The address only it may be redeemed with; null for whoever opens it.
 	Email *string `json:"email,omitempty"`
 	// The friend's name as the inviter typed it; null when none was given.
-	Name      *string   `json:"name,omitempty"`
+	Name *string `json:"name,omitempty"`
+	// The email already has a user here ("Dana is already on Talk"): opening the invite signs a new phone of theirs back in.
+	OnTalk    bool      `json:"onTalk"`
 	CreatedAt time.Time `json:"createdAt"`
 	ExpiresAt time.Time `json:"expiresAt"`
 }
@@ -182,7 +188,10 @@ type InvitePreview struct {
 	// The address the invite is for; null for anyone.
 	Email *string `json:"email,omitempty"`
 	// The friend's name as the inviter typed it, for the join screen's name field; null when none was given.
-	Name      *string   `json:"name,omitempty"`
+	Name *string `json:"name,omitempty"`
+	// The display name (or user name) of the user who already has the invite's email: the phone shows "Welcome back" and
+	// asks for a sign-in link (requestSignIn) instead of joining. Null for a new friend, and for an invite without email.
+	Account   *string   `json:"account,omitempty"`
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
@@ -191,6 +200,8 @@ func (InvitePreview) IsInvitePreviewResult() {}
 type InviteRejected struct {
 	Reason InviteRejectedReason `json:"reason"`
 }
+
+func (InviteRejected) IsSignInRequestResult() {}
 
 func (InviteRejected) IsInvitePreviewResult() {}
 
@@ -370,6 +381,38 @@ type ServerInfo struct {
 	// The server can keep calls (livekit.keep_calls): the call screen offers Record.
 	KeepsCalls bool `json:"keepsCalls"`
 }
+
+type SignInInput struct {
+	// The t of the mailed link.
+	Token string `json:"token"`
+	// The secret whose SHA-256 was requestSignIn's challenge.
+	Verifier string `json:"verifier"`
+	// As in EnrollDeviceInput.
+	DeviceName    string        `json:"deviceName"`
+	Csr           string        `json:"csr"`
+	KeyProtection KeyProtection `json:"keyProtection"`
+}
+
+type SignInRequestInput struct {
+	// From the invite link.
+	Code     string `json:"code"`
+	Passcode string `json:"passcode"`
+	// For an invite without an email: the account's address. Ignored when the invite has one.
+	Email *string `json:"email,omitempty"`
+	// base64url (no padding) of the SHA-256 of a secret of at least 32 random bytes the phone keeps until completeSignIn.
+	Challenge string `json:"challenge"`
+}
+
+type SignInSent struct {
+	// The user the link signs in as.
+	User        string  `json:"user"`
+	DisplayName *string `json:"displayName,omitempty"`
+	// Where the link went, partly hidden: da••@gmail.com.
+	Email     string    `json:"email"`
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
+func (SignInSent) IsSignInRequestResult() {}
 
 type SignedPrekey struct {
 	KeyID     int    `json:"keyId"`
@@ -571,6 +614,12 @@ const (
 	InviteRejectedReasonInvalidCsr InviteRejectedReason = "INVALID_CSR"
 	// The inviter opened their own invite.
 	InviteRejectedReasonOwnInvite InviteRejectedReason = "OWN_INVITE"
+	// requestSignIn: no user here has the email.
+	InviteRejectedReasonNoAccount InviteRejectedReason = "NO_ACCOUNT"
+	// requestSignIn: the server can't send mail.
+	InviteRejectedReasonNoMail InviteRejectedReason = "NO_MAIL"
+	// completeSignIn: the link was opened on another phone than the one that asked for it.
+	InviteRejectedReasonOtherPhone InviteRejectedReason = "OTHER_PHONE"
 )
 
 var AllInviteRejectedReason = []InviteRejectedReason{
@@ -582,11 +631,14 @@ var AllInviteRejectedReason = []InviteRejectedReason{
 	InviteRejectedReasonRateLimited,
 	InviteRejectedReasonInvalidCsr,
 	InviteRejectedReasonOwnInvite,
+	InviteRejectedReasonNoAccount,
+	InviteRejectedReasonNoMail,
+	InviteRejectedReasonOtherPhone,
 }
 
 func (e InviteRejectedReason) IsValid() bool {
 	switch e {
-	case InviteRejectedReasonInvalidCode, InviteRejectedReasonInvalidEmail, InviteRejectedReasonEmailMismatch, InviteRejectedReasonEmailTaken, InviteRejectedReasonWrongPasscode, InviteRejectedReasonRateLimited, InviteRejectedReasonInvalidCsr, InviteRejectedReasonOwnInvite:
+	case InviteRejectedReasonInvalidCode, InviteRejectedReasonInvalidEmail, InviteRejectedReasonEmailMismatch, InviteRejectedReasonEmailTaken, InviteRejectedReasonWrongPasscode, InviteRejectedReasonRateLimited, InviteRejectedReasonInvalidCsr, InviteRejectedReasonOwnInvite, InviteRejectedReasonNoAccount, InviteRejectedReasonNoMail, InviteRejectedReasonOtherPhone:
 		return true
 	}
 	return false

@@ -227,6 +227,33 @@ once, the app makes it for 24 hours, and the inviter's phone says "<name> joined
 remove` does (`NOT_YOURS` for anyone else). The server never sees the link, so where the passcode goes is the phones'
 choice; the server still checks it, and older apps still send it beside the link.
 
+### Signing back in by a friend's invite
+
+Someone who already has a user here and reinstalls Talk, or has a new phone, signs back in with an **ordinary invite
+from a friend** to their own email (2026-12-06, hen: no note kept on the phone, no code from the owner). The
+inviter's `invites` say `onTalk` for an email that has a user ("Dana is already on Talk"), and `invitePreview` gives
+the friend's phone `account`, that user's display name, so it shows "Welcome back, Dana" instead of the join form
+(only for an invite with an email; not for the inviter's own address). Then (`invite/signin.go`):
+
+1. The phone makes a secret (32 random bytes, the **verifier**) and keeps it, and calls `requestSignIn` with the
+   invite's code and passcode and `challenge`, the base64url SHA-256 of the verifier. The server checks the invite and
+   the passcode as `enrollWithInvite` does, finds the user with the invite's email (`NO_ACCOUNT` when none), and
+   **mails a sign-in link to that user's own email** (`ptt://signin?t=<token>`, its web form
+   `…/signin#t=<token>`), never to an address the phone gives. It answers `SignInSent` with the user and the address
+   partly hidden (`da••@gmail.com`). The link works **once, for an hour** (no longer than the invite), and only its
+   token's hash is kept, **in memory**: a restart means "Send again". Asking again replaces the earlier link of the
+   same invite; 5 links per invite, then `RATE_LIMITED`. `NO_MAIL` when the server can't send mail ("gmail").
+2. Opening the mailed link, the phone that asked calls `completeSignIn` with the token, the verifier and its
+   certificate request. The server checks the token, then that SHA-256(verifier) is the challenge (`OTHER_PHONE`
+   otherwise: the link was opened on another phone, or reached someone else; it still works on the right phone),
+   uses the invite up, enrolls the device as the user (a new device number) and answers as `enrollWithInvite`: the
+   certificate and a pairing token of the inviter.
+3. The phone starts over (`replaceIdentityKey`), which signs the user's other devices out, and pairs with the inviter
+   by the token. Its contacts see the new key and OK it ([messaging.md](messaging.md)).
+
+So the link alone signs nobody in: it needs the phone that holds the verifier, and goes only to the account's email.
+`enrollWithInvite` with a taken email still answers `EMAIL_TAKEN`, for apps from before.
+
 **The user.** The email is the unique part of an invited user: no two users share one, compared in lower case. **No
 email is verified any more**: with an email-bound invite, the email is the one the inviter typed (whoever has the link
 and the passcode can redeem it, as anyone they forward the mail to could); with an invite for anyone, it is the one the
@@ -332,6 +359,7 @@ is the `checkAppRelease` mutation (docs/install.md, "App updates").
 | `enrollDevice(input)` | no (`@public`) | the certificate, device number and CA |
 | `renewCertificate(csr, keyProtection)` | yes | a new certificate for the same device |
 | `invitePreview(code)`, `enrollWithInvite(input)` | no (`@public`) | redeeming an invite on a new phone ([Invites](#invites)) |
+| `requestSignIn(input)`, `completeSignIn(input)` | no (`@public`) | signing back in by a friend's invite ([Signing back in](#signing-back-in-by-a-friends-invite)) |
 | `createInvite(email)`, `invites`, `cancelInvite(id)`, `acceptInvite(code)` | yes | making invites, and redeeming one on an enrolled phone |
 | `serverInfo` | yes | `api`, `version`, `caCertificate`, `renewCertificates`, the caller's `deviceNumber`, and `discovery { fingerprint id key addresses }` |
 | `me` | yes | `user`, `deviceNumber`, `deviceName`, `identityKey`, `displayName`, `email`: what the app asks to show "connected" |
