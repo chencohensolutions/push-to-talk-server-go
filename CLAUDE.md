@@ -123,7 +123,9 @@ fields); introspection is blocked too. Resolvers get the user with `auth.FromCon
 - `invite`: invites (`invites.json`, hashed codes and passcodes, 7 days; the wrong passcodes in memory), and redeeming
   one: a new user named from the email or the display name and enrolled (`enrollWithInvite`), or an enrolled one
   (`acceptInvite`); both get a pairing token of the inviter. The server sends no invite mail: the inviter's phone
-  sends the link and passcode (`smtp` in an old config.json is taken and ignored).
+  sends the link and passcode (`smtp` in an old config.json is taken and ignored). `signin.go`: someone with a user here who reinstalls signs back in by a
+  friend's ordinary invite to their email: `requestSignIn` mails a sign-in link to the account's own email, and
+  `completeSignIn` takes it only from the phone that asked (a PKCE-like verifier).
 - `mail`: the Gmail API sender (`gmail.go`: the OAuth client file, `Login`'s loopback + PKCE sign-in, the
   gmail.send refresh token in `gmail.token`), used only for enrollment links (docs/install.md, "Email").
 - `livekit`: LiveKit's keys, room tokens (HS256, standard library), the room API (Twirp JSON), running

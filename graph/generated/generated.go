@@ -115,6 +115,7 @@ type ComplexityRoot struct {
 		ExpiresAt func(childComplexity int) int
 		ID        func(childComplexity int) int
 		Name      func(childComplexity int) int
+		OnTalk    func(childComplexity int) int
 	}
 
 	InviteEnrolled struct {
@@ -128,6 +129,7 @@ type ComplexityRoot struct {
 	}
 
 	InvitePreview struct {
+		Account            func(childComplexity int) int
 		Email              func(childComplexity int) int
 		ExpiresAt          func(childComplexity int) int
 		Inviter            func(childComplexity int) int
@@ -171,6 +173,7 @@ type ComplexityRoot struct {
 		Block                func(childComplexity int, user string) int
 		CallToken            func(childComplexity int, call string, peer *string, group *string) int
 		CancelInvite         func(childComplexity int, id string) int
+		CompleteSignIn       func(childComplexity int, input model.SignInInput) int
 		ConfirmPair          func(childComplexity int, user string) int
 		CreateEnrollmentLink func(childComplexity int, user string) int
 		CreateGroup          func(childComplexity int) int
@@ -192,6 +195,7 @@ type ComplexityRoot struct {
 		RenewCertificate     func(childComplexity int, csr string, keyProtection model.KeyProtection) int
 		ReplaceIdentityKey   func(childComplexity int, identityKey string) int
 		RequestPair          func(childComplexity int, user string) int
+		RequestSignIn        func(childComplexity int, input model.SignInRequestInput) int
 		RevokeMyDevice       func(childComplexity int, deviceNumber int) int
 		SetHearVisible       func(childComplexity int, visible bool) int
 		SetPresenceVisible   func(childComplexity int, visible bool) int
@@ -298,6 +302,13 @@ type ComplexityRoot struct {
 		Version           func(childComplexity int) int
 	}
 
+	SignInSent struct {
+		DisplayName func(childComplexity int) int
+		Email       func(childComplexity int) int
+		ExpiresAt   func(childComplexity int) int
+		User        func(childComplexity int) int
+	}
+
 	SignedPrekey struct {
 		KeyID     func(childComplexity int) int
 		PublicKey func(childComplexity int) int
@@ -341,6 +352,8 @@ type MutationResolver interface {
 	EnrollWithInvite(ctx context.Context, input model.InviteEnrollInput) (model.InviteEnrollResult, error)
 	AcceptInvite(ctx context.Context, code string) (model.InviteAcceptResult, error)
 	RemoveInvitedUser(ctx context.Context, user string) (bool, error)
+	RequestSignIn(ctx context.Context, input model.SignInRequestInput) (model.SignInRequestResult, error)
+	CompleteSignIn(ctx context.Context, input model.SignInInput) (model.InviteEnrollResult, error)
 	UploadPrekeys(ctx context.Context, input model.UploadPrekeysInput) (*model.PrekeyCount, error)
 	ReplaceIdentityKey(ctx context.Context, identityKey string) (bool, error)
 	RevokeMyDevice(ctx context.Context, deviceNumber int) (model.RevokeMyDeviceResult, error)
@@ -679,6 +692,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Invite.Name(childComplexity), true
+	case "Invite.onTalk":
+		if e.ComplexityRoot.Invite.OnTalk == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Invite.OnTalk(childComplexity), true
 
 	case "InviteEnrolled.device":
 		if e.ComplexityRoot.InviteEnrolled.Device == nil {
@@ -706,6 +725,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.InvitePairing.PairingToken(childComplexity), true
 
+	case "InvitePreview.account":
+		if e.ComplexityRoot.InvitePreview.Account == nil {
+			break
+		}
+
+		return e.ComplexityRoot.InvitePreview.Account(childComplexity), true
 	case "InvitePreview.email":
 		if e.ComplexityRoot.InvitePreview.Email == nil {
 			break
@@ -904,6 +929,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.CancelInvite(childComplexity, args["id"].(string)), true
+	case "Mutation.completeSignIn":
+		if e.ComplexityRoot.Mutation.CompleteSignIn == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_completeSignIn_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.CompleteSignIn(childComplexity, args["input"].(model.SignInInput)), true
 	case "Mutation.confirmPair":
 		if e.ComplexityRoot.Mutation.ConfirmPair == nil {
 			break
@@ -1115,6 +1151,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.RequestPair(childComplexity, args["user"].(string)), true
+	case "Mutation.requestSignIn":
+		if e.ComplexityRoot.Mutation.RequestSignIn == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_requestSignIn_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.RequestSignIn(childComplexity, args["input"].(model.SignInRequestInput)), true
 	case "Mutation.revokeMyDevice":
 		if e.ComplexityRoot.Mutation.RevokeMyDevice == nil {
 			break
@@ -1624,6 +1671,31 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.ServerInfo.Version(childComplexity), true
 
+	case "SignInSent.displayName":
+		if e.ComplexityRoot.SignInSent.DisplayName == nil {
+			break
+		}
+
+		return e.ComplexityRoot.SignInSent.DisplayName(childComplexity), true
+	case "SignInSent.email":
+		if e.ComplexityRoot.SignInSent.Email == nil {
+			break
+		}
+
+		return e.ComplexityRoot.SignInSent.Email(childComplexity), true
+	case "SignInSent.expiresAt":
+		if e.ComplexityRoot.SignInSent.ExpiresAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.SignInSent.ExpiresAt(childComplexity), true
+	case "SignInSent.user":
+		if e.ComplexityRoot.SignInSent.User == nil {
+			break
+		}
+
+		return e.ComplexityRoot.SignInSent.User(childComplexity), true
+
 	case "SignedPrekey.keyId":
 		if e.ComplexityRoot.SignedPrekey.KeyID == nil {
 			break
@@ -1734,6 +1806,8 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputEnrollDeviceInput,
 		ec.unmarshalInputInviteEnrollInput,
 		ec.unmarshalInputPrekeyInput,
+		ec.unmarshalInputSignInInput,
+		ec.unmarshalInputSignInRequestInput,
 		ec.unmarshalInputSignedPrekeyInput,
 		ec.unmarshalInputUploadPrekeysInput,
 	)
@@ -1956,6 +2030,53 @@ extend type Mutation {
   devices revoked, their pairs, groups and queue dropped). NOT_YOURS otherwise.
   """
   removeInvitedUser(user: String!): Boolean!
+  """
+  Signing back in by a friend's invite (2026-12-06): on a phone that isn't enrolled, an invite whose email already has
+  a user here (invitePreview's account) asks for a sign-in link instead of enrollWithInvite. The server mails it to
+  the user's own email; it works once, for an hour, and only on the phone that asked (challenge, then
+  completeSignIn's verifier). Asking again replaces the earlier link. NO_ACCOUNT when no user has the email, NO_MAIL
+  when the server can't send mail, RATE_LIMITED after 5 links for one invite. The invite isn't used up here.
+  """
+  requestSignIn(input: SignInRequestInput!): SignInRequestResult! @public
+  """
+  Opens a mailed sign-in link (ptt://signin?t=<token>) on the phone that asked for it: enrolls the device as the user
+  (as enrollDevice), uses the invite up and gives a pairing token of the inviter. The phone then starts over
+  (replaceIdentityKey), which signs the user's other devices out. OTHER_PHONE when the verifier isn't the one the
+  challenge was made from (the link still works on the right phone); INVALID_CODE for a wrong, used or expired link.
+  """
+  completeSignIn(input: SignInInput!): InviteEnrollResult! @public
+}
+
+input SignInRequestInput {
+  "From the invite link."
+  code: String!
+  passcode: String!
+  "For an invite without an email: the account's address. Ignored when the invite has one."
+  email: String
+  "base64url (no padding) of the SHA-256 of a secret of at least 32 random bytes the phone keeps until completeSignIn."
+  challenge: String!
+}
+
+union SignInRequestResult = SignInSent | InviteRejected
+
+type SignInSent {
+  "The user the link signs in as."
+  user: String!
+  displayName: String
+  "Where the link went, partly hidden: da••@gmail.com."
+  email: String!
+  expiresAt: Time!
+}
+
+input SignInInput {
+  "The t of the mailed link."
+  token: String!
+  "The secret whose SHA-256 was requestSignIn's challenge."
+  verifier: String!
+  "As in EnrollDeviceInput."
+  deviceName: String!
+  csr: String!
+  keyProtection: KeyProtection!
 }
 
 type Invite {
@@ -1965,6 +2086,8 @@ type Invite {
   email: String
   "The friend's name as the inviter typed it; null when none was given."
   name: String
+  "The email already has a user here (\"Dana is already on Talk\"): opening the invite signs a new phone of theirs back in."
+  onTalk: Boolean!
   createdAt: Time!
   expiresAt: Time!
 }
@@ -2006,6 +2129,11 @@ type InvitePreview {
   email: String
   "The friend's name as the inviter typed it, for the join screen's name field; null when none was given."
   name: String
+  """
+  The display name (or user name) of the user who already has the invite's email: the phone shows "Welcome back" and
+  asks for a sign-in link (requestSignIn) instead of joining. Null for a new friend, and for an invite without email.
+  """
+  account: String
   expiresAt: Time!
 }
 
@@ -2040,6 +2168,12 @@ enum InviteRejectedReason {
   INVALID_CSR
   "The inviter opened their own invite."
   OWN_INVITE
+  "requestSignIn: no user here has the email."
+  NO_ACCOUNT
+  "requestSignIn: the server can't send mail."
+  NO_MAIL
+  "completeSignIn: the link was opened on another phone than the one that asked for it."
+  OTHER_PHONE
 }
 `, BuiltIn: false},
 	{Name: "../schema/messaging.graphql", Input: `# --- Keys, pairing and contacts (phase 2) ------------------------------------------------------------------------
@@ -2790,6 +2924,8 @@ func (ec *executionContext) childFields_Invite(ctx context.Context, field graphq
 		return ec.fieldContext_Invite_email(ctx, field)
 	case "name":
 		return ec.fieldContext_Invite_name(ctx, field)
+	case "onTalk":
+		return ec.fieldContext_Invite_onTalk(ctx, field)
 	case "createdAt":
 		return ec.fieldContext_Invite_createdAt(ctx, field)
 	case "expiresAt":
@@ -3266,6 +3402,20 @@ func (ec *executionContext) field_Mutation_cancelInvite_args(ctx context.Context
 	return args, nil
 }
 
+func (ec *executionContext) field_Mutation_completeSignIn_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "input",
+		func(ctx context.Context, v any) (model.SignInInput, error) {
+			return ec.unmarshalNSignInInput2githubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐSignInInput(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["input"] = arg0
+	return args, nil
+}
+
 func (ec *executionContext) field_Mutation_confirmPair_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -3589,6 +3739,20 @@ func (ec *executionContext) field_Mutation_requestPair_args(ctx context.Context,
 		return nil, err
 	}
 	args["user"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_requestSignIn_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "input",
+		func(ctx context.Context, v any) (model.SignInRequestInput, error) {
+			return ec.unmarshalNSignInRequestInput2githubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐSignInRequestInput(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["input"] = arg0
 	return args, nil
 }
 
@@ -4953,6 +5117,29 @@ func (ec *executionContext) fieldContext_Invite_name(_ context.Context, field gr
 	return graphql.NewScalarFieldContext("Invite", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
+func (ec *executionContext) _Invite_onTalk(ctx context.Context, field graphql.CollectedField, obj *model.Invite) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Invite_onTalk(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.OnTalk, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Invite_onTalk(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("Invite", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
 func (ec *executionContext) _Invite_createdAt(ctx context.Context, field graphql.CollectedField, obj *model.Invite) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -5207,6 +5394,29 @@ func (ec *executionContext) _InvitePreview_name(ctx context.Context, field graph
 	)
 }
 func (ec *executionContext) fieldContext_InvitePreview_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("InvitePreview", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _InvitePreview_account(ctx context.Context, field graphql.CollectedField, obj *model.InvitePreview) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_InvitePreview_account(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Account, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_InvitePreview_account(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("InvitePreview", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
@@ -6326,6 +6536,120 @@ func (ec *executionContext) fieldContext_Mutation_removeInvitedUser(ctx context.
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Mutation_removeInvitedUser_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_requestSignIn(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_requestSignIn(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().RequestSignIn(ctx, fc.Args["input"].(model.SignInRequestInput))
+		},
+		func(ctx context.Context, next graphql.Resolver) graphql.Resolver {
+			directive0 := next
+
+			directive1 := func(ctx context.Context) (any, error) {
+				if ec.Directives.Public == nil {
+					var zeroVal model.SignInRequestResult
+					return zeroVal, errors.New("directive public is not implemented")
+				}
+				return ec.Directives.Public(ctx, nil, directive0)
+			}
+
+			next = directive1
+			return next
+		},
+		func(ctx context.Context, selections ast.SelectionSet, v model.SignInRequestResult) graphql.Marshaler {
+			return ec.marshalNSignInRequestResult2githubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐSignInRequestResult(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_requestSignIn(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type SignInRequestResult does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_requestSignIn_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_completeSignIn(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_completeSignIn(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().CompleteSignIn(ctx, fc.Args["input"].(model.SignInInput))
+		},
+		func(ctx context.Context, next graphql.Resolver) graphql.Resolver {
+			directive0 := next
+
+			directive1 := func(ctx context.Context) (any, error) {
+				if ec.Directives.Public == nil {
+					var zeroVal model.InviteEnrollResult
+					return zeroVal, errors.New("directive public is not implemented")
+				}
+				return ec.Directives.Public(ctx, nil, directive0)
+			}
+
+			next = directive1
+			return next
+		},
+		func(ctx context.Context, selections ast.SelectionSet, v model.InviteEnrollResult) graphql.Marshaler {
+			return ec.marshalNInviteEnrollResult2githubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐInviteEnrollResult(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_completeSignIn(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type InviteEnrollResult does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_completeSignIn_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -8915,6 +9239,98 @@ func (ec *executionContext) fieldContext_ServerInfo_keepsCalls(_ context.Context
 	return graphql.NewScalarFieldContext("ServerInfo", field, false, false, errors.New("field of type Boolean does not have child fields"))
 }
 
+func (ec *executionContext) _SignInSent_user(ctx context.Context, field graphql.CollectedField, obj *model.SignInSent) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_SignInSent_user(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.User, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_SignInSent_user(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("SignInSent", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _SignInSent_displayName(ctx context.Context, field graphql.CollectedField, obj *model.SignInSent) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_SignInSent_displayName(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.DisplayName, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_SignInSent_displayName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("SignInSent", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _SignInSent_email(ctx context.Context, field graphql.CollectedField, obj *model.SignInSent) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_SignInSent_email(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Email, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_SignInSent_email(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("SignInSent", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _SignInSent_expiresAt(ctx context.Context, field graphql.CollectedField, obj *model.SignInSent) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_SignInSent_expiresAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ExpiresAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v time.Time) graphql.Marshaler {
+			return ec.marshalNTime2timeᚐTime(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_SignInSent_expiresAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("SignInSent", field, false, false, errors.New("field of type Time does not have child fields"))
+}
+
 func (ec *executionContext) _SignedPrekey_keyId(ctx context.Context, field graphql.CollectedField, obj *model.SignedPrekey) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -10502,6 +10918,115 @@ func (ec *executionContext) unmarshalInputPrekeyInput(ctx context.Context, obj a
 	return it, nil
 }
 
+func (ec *executionContext) unmarshalInputSignInInput(ctx context.Context, obj any) (model.SignInInput, error) {
+	var it model.SignInInput
+	if obj == nil {
+		return it, nil
+	}
+
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"token", "verifier", "deviceName", "csr", "keyProtection"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "token":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("token"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Token = data
+		case "verifier":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("verifier"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Verifier = data
+		case "deviceName":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("deviceName"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.DeviceName = data
+		case "csr":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("csr"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Csr = data
+		case "keyProtection":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("keyProtection"))
+			data, err := ec.unmarshalNKeyProtection2githubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐKeyProtection(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.KeyProtection = data
+		}
+	}
+	return it, nil
+}
+
+func (ec *executionContext) unmarshalInputSignInRequestInput(ctx context.Context, obj any) (model.SignInRequestInput, error) {
+	var it model.SignInRequestInput
+	if obj == nil {
+		return it, nil
+	}
+
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"code", "passcode", "email", "challenge"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "code":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("code"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Code = data
+		case "passcode":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("passcode"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Passcode = data
+		case "email":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("email"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Email = data
+		case "challenge":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("challenge"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Challenge = data
+		}
+	}
+	return it, nil
+}
+
 func (ec *executionContext) unmarshalInputSignedPrekeyInput(ctx context.Context, obj any) (model.SignedPrekeyInput, error) {
 	var it model.SignedPrekeyInput
 	if obj == nil {
@@ -10746,6 +11271,33 @@ func (ec *executionContext) _InvitePreviewResult(ctx context.Context, sel ast.Se
 			return typedObj
 		} else {
 			panic(fmt.Errorf("unexpected type %T; non-generated variants of InvitePreviewResult must implement graphql.Marshaler", obj))
+		}
+	}
+}
+
+func (ec *executionContext) _SignInRequestResult(ctx context.Context, sel ast.SelectionSet, obj model.SignInRequestResult) graphql.Marshaler {
+	switch obj := (obj).(type) {
+	case nil:
+		return graphql.Null
+	case model.SignInSent:
+		return ec._SignInSent(ctx, sel, &obj)
+	case *model.SignInSent:
+		if obj == nil {
+			return graphql.Null
+		}
+		return ec._SignInSent(ctx, sel, obj)
+	case model.InviteRejected:
+		return ec._InviteRejected(ctx, sel, &obj)
+	case *model.InviteRejected:
+		if obj == nil {
+			return graphql.Null
+		}
+		return ec._InviteRejected(ctx, sel, obj)
+	default:
+		if typedObj, ok := obj.(graphql.Marshaler); ok {
+			return typedObj
+		} else {
+			panic(fmt.Errorf("unexpected type %T; non-generated variants of SignInRequestResult must implement graphql.Marshaler", obj))
 		}
 	}
 }
@@ -11298,6 +11850,11 @@ func (ec *executionContext) _Invite(ctx context.Context, sel ast.SelectionSet, o
 			out.Values[i] = ec._Invite_email(ctx, field, obj)
 		case "name":
 			out.Values[i] = ec._Invite_name(ctx, field, obj)
+		case "onTalk":
+			out.Values[i] = ec._Invite_onTalk(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "createdAt":
 			out.Values[i] = ec._Invite_createdAt(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -11438,6 +11995,8 @@ func (ec *executionContext) _InvitePreview(ctx context.Context, sel ast.Selectio
 			out.Values[i] = ec._InvitePreview_email(ctx, field, obj)
 		case "name":
 			out.Values[i] = ec._InvitePreview_name(ctx, field, obj)
+		case "account":
+			out.Values[i] = ec._InvitePreview_account(ctx, field, obj)
 		case "expiresAt":
 			out.Values[i] = ec._InvitePreview_expiresAt(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -11466,7 +12025,7 @@ func (ec *executionContext) _InvitePreview(ctx context.Context, sel ast.Selectio
 	return out
 }
 
-var inviteRejectedImplementors = []string{"InviteRejected", "InvitePreviewResult", "InviteEnrollResult", "InviteAcceptResult"}
+var inviteRejectedImplementors = []string{"InviteRejected", "SignInRequestResult", "InvitePreviewResult", "InviteEnrollResult", "InviteAcceptResult"}
 
 func (ec *executionContext) _InviteRejected(ctx context.Context, sel ast.SelectionSet, obj *model.InviteRejected) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, inviteRejectedImplementors)
@@ -11810,6 +12369,20 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 		case "removeInvitedUser":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_removeInvitedUser(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "requestSignIn":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_requestSignIn(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "completeSignIn":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_completeSignIn(ctx, field)
 			})
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
@@ -12910,6 +13483,57 @@ func (ec *executionContext) _ServerInfo(ctx context.Context, sel ast.SelectionSe
 	return out
 }
 
+var signInSentImplementors = []string{"SignInSent", "SignInRequestResult"}
+
+func (ec *executionContext) _SignInSent(ctx context.Context, sel ast.SelectionSet, obj *model.SignInSent) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, signInSentImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("SignInSent")
+		case "user":
+			out.Values[i] = ec._SignInSent_user(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "displayName":
+			out.Values[i] = ec._SignInSent_displayName(ctx, field, obj)
+		case "email":
+			out.Values[i] = ec._SignInSent_email(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "expiresAt":
+			out.Values[i] = ec._SignInSent_expiresAt(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var signedPrekeyImplementors = []string{"SignedPrekey"}
 
 func (ec *executionContext) _SignedPrekey(ctx context.Context, sel ast.SelectionSet, obj *model.SignedPrekey) graphql.Marshaler {
@@ -13969,6 +14593,26 @@ func (ec *executionContext) marshalNServerInfo2ᚖgithubᚗcomᚋchencohensoluti
 		return graphql.Null
 	}
 	return ec._ServerInfo(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalNSignInInput2githubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐSignInInput(ctx context.Context, v any) (model.SignInInput, error) {
+	res, err := ec.unmarshalInputSignInInput(ctx, v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) unmarshalNSignInRequestInput2githubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐSignInRequestInput(ctx context.Context, v any) (model.SignInRequestInput, error) {
+	res, err := ec.unmarshalInputSignInRequestInput(ctx, v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNSignInRequestResult2githubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐSignInRequestResult(ctx context.Context, sel ast.SelectionSet, v model.SignInRequestResult) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._SignInRequestResult(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalNSignedPrekey2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐSignedPrekey(ctx context.Context, sel ast.SelectionSet, v *model.SignedPrekey) graphql.Marshaler {

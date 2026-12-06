@@ -40,6 +40,53 @@ extend type Mutation {
   devices revoked, their pairs, groups and queue dropped). NOT_YOURS otherwise.
   """
   removeInvitedUser(user: String!): Boolean!
+  """
+  Signing back in by a friend's invite (2026-12-06): on a phone that isn't enrolled, an invite whose email already has
+  a user here (invitePreview's account) asks for a sign-in link instead of enrollWithInvite. The server mails it to
+  the user's own email; it works once, for an hour, and only on the phone that asked (challenge, then
+  completeSignIn's verifier). Asking again replaces the earlier link. NO_ACCOUNT when no user has the email, NO_MAIL
+  when the server can't send mail, RATE_LIMITED after 5 links for one invite. The invite isn't used up here.
+  """
+  requestSignIn(input: SignInRequestInput!): SignInRequestResult! @public
+  """
+  Opens a mailed sign-in link (ptt://signin?t=<token>) on the phone that asked for it: enrolls the device as the user
+  (as enrollDevice), uses the invite up and gives a pairing token of the inviter. The phone then starts over
+  (replaceIdentityKey), which signs the user's other devices out. OTHER_PHONE when the verifier isn't the one the
+  challenge was made from (the link still works on the right phone); INVALID_CODE for a wrong, used or expired link.
+  """
+  completeSignIn(input: SignInInput!): InviteEnrollResult! @public
+}
+
+input SignInRequestInput {
+  "From the invite link."
+  code: String!
+  passcode: String!
+  "For an invite without an email: the account's address. Ignored when the invite has one."
+  email: String
+  "base64url (no padding) of the SHA-256 of a secret of at least 32 random bytes the phone keeps until completeSignIn."
+  challenge: String!
+}
+
+union SignInRequestResult = SignInSent | InviteRejected
+
+type SignInSent {
+  "The user the link signs in as."
+  user: String!
+  displayName: String
+  "Where the link went, partly hidden: da••@gmail.com."
+  email: String!
+  expiresAt: Time!
+}
+
+input SignInInput {
+  "The t of the mailed link."
+  token: String!
+  "The secret whose SHA-256 was requestSignIn's challenge."
+  verifier: String!
+  "As in EnrollDeviceInput."
+  deviceName: String!
+  csr: String!
+  keyProtection: KeyProtection!
 }
 
 type Invite {
@@ -49,6 +96,8 @@ type Invite {
   email: String
   "The friend's name as the inviter typed it; null when none was given."
   name: String
+  "The email already has a user here (\"Dana is already on Talk\"): opening the invite signs a new phone of theirs back in."
+  onTalk: Boolean!
   createdAt: Time!
   expiresAt: Time!
 }
@@ -90,6 +139,11 @@ type InvitePreview {
   email: String
   "The friend's name as the inviter typed it, for the join screen's name field; null when none was given."
   name: String
+  """
+  The display name (or user name) of the user who already has the invite's email: the phone shows "Welcome back" and
+  asks for a sign-in link (requestSignIn) instead of joining. Null for a new friend, and for an invite without email.
+  """
+  account: String
   expiresAt: Time!
 }
 
@@ -124,4 +178,10 @@ enum InviteRejectedReason {
   INVALID_CSR
   "The inviter opened their own invite."
   OWN_INVITE
+  "requestSignIn: no user here has the email."
+  NO_ACCOUNT
+  "requestSignIn: the server can't send mail."
+  NO_MAIL
+  "completeSignIn: the link was opened on another phone than the one that asked for it."
+  OTHER_PHONE
 }
