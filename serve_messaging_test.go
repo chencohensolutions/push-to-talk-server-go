@@ -989,3 +989,85 @@ func TestAnAdminsPhoneMakesAnEnrollmentLink(t *testing.T) {
 		t.Fatalf("a fourth waiting code: %q", code)
 	}
 }
+
+// Add someone by email (2026-12-06): hen finds dana by her address, asks the server for a pairing token of hers made
+// for him, and pairs with it as with her QR code; dana's phone confirms when she taps Add. The token works only for
+// hen, a block refuses it, and lookups are limited.
+func TestPairingByEmail(t *testing.T) {
+	env := newTestEnv(t)
+	env.addUsers(t, "hen", "dana", "eli")
+	if err := userEmailCommand(env.adminConfig, "dana", "Dana.Cohen@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	hen, dana, eli := env.phone(t, "hen"), env.phone(t, "dana"), env.phone(t, "eli")
+	for _, p := range []*phone{hen, dana, eli} {
+		env.uploadKeys(t, p, ecKey())
+	}
+	henSocket, eliSocket, danaSocket := env.socket(t, hen), env.socket(t, eli), env.socket(t, dana)
+
+	lookup := func(p *phone, email string) (json.RawMessage, string) {
+		r := env.graphql(t, p.client, `query($e: String!) { userByEmail(email: $e) { user displayName paired } }`,
+			map[string]any{"e": email})
+		return r.Data["userByEmail"], errorCode(r)
+	}
+	if found, code := lookup(hen, " dana.cohen@EXAMPLE.com "); code != "" || !strings.Contains(string(found), `"user":"dana"`) ||
+		!strings.Contains(string(found), `"paired":false`) {
+		t.Fatalf("userByEmail: %s %s", found, code)
+	}
+	if found, _ := lookup(hen, "nobody@example.com"); string(found) != "null" {
+		t.Fatalf("an address nobody has: %s", found)
+	}
+	if found, _ := lookup(dana, "dana.cohen@example.com"); string(found) != "null" {
+		t.Fatalf("her own address: %s", found)
+	}
+
+	request := func(p *phone, user string) (string, string) {
+		r := env.graphql(t, p.client, `mutation($u: String!) { requestPair(user: $u) { token expiresAt } }`,
+			map[string]any{"u": user})
+		var got struct{ Token string }
+		json.Unmarshal(r.Data["requestPair"], &got)
+		return got.Token, errorCode(r)
+	}
+	token, code := request(hen, "dana")
+	if code != "" || len(token) != 22 {
+		t.Fatalf("requestPair: %q %s", token, code)
+	}
+	// Eli can't use hen's token.
+	if _, problem := env.bundles(t, eli, "dana", token); problem != "" {
+		t.Fatalf("bundles with a token (a fetch isn't the pair): %s", problem)
+	}
+	if r := eliSocket.send(t, pb.Envelope_PREKEY_MESSAGE, token, dev(dana)); r.Status == pb.SendResult_ACCEPTED {
+		t.Fatalf("eli sent with hen's token: %v", r)
+	}
+	if _, problem := env.bundles(t, hen, "dana", token); problem != "" {
+		t.Fatalf("hen's bundles with his token: %s", problem)
+	}
+	if r := henSocket.send(t, pb.Envelope_PREKEY_MESSAGE, token, dev(dana)); r.Status != pb.SendResult_ACCEPTED {
+		t.Fatalf("hen's pair request: %v", r)
+	}
+	if e := danaSocket.envelope(t); e.SenderUser != "hen" {
+		t.Fatalf("dana got: %v", e)
+	}
+	if state, code := env.mutate(t, hen, "confirmPair", "dana"); state != "WAITING" {
+		t.Fatalf("hen confirms: %s %s", state, code)
+	}
+	if state, code := env.mutate(t, dana, "confirmPair", "hen"); state != "PAIRED" {
+		t.Fatalf("dana taps Add: %s %s", state, code)
+	}
+
+	env.mutate(t, dana, "block", "eli")
+	if _, code := request(eli, "dana"); code != "BLOCKED" {
+		t.Fatalf("a request to someone who blocked you: %s", code)
+	}
+	if _, code := request(eli, "nobody"); code != "UNKNOWN_USER" {
+		t.Fatalf("a request to nobody: %s", code)
+	}
+	for i := 0; i < 40; i++ {
+		if _, code = lookup(eli, "someone@example.com"); code != "" {
+			break
+		}
+	}
+	if code != "RATE_LIMITED" {
+		t.Fatalf("40 lookups in a row: %s", code)
+	}
+}

@@ -95,6 +95,12 @@ type ComplexityRoot struct {
 		Reason func(childComplexity int) int
 	}
 
+	FoundUser struct {
+		DisplayName func(childComplexity int) int
+		Paired      func(childComplexity int) int
+		User        func(childComplexity int) int
+	}
+
 	Group struct {
 		CreatedAt func(childComplexity int) int
 		ID        func(childComplexity int) int
@@ -188,6 +194,7 @@ type ComplexityRoot struct {
 		RemoveInvitedUser    func(childComplexity int, user string) int
 		RenewCertificate     func(childComplexity int, csr string, keyProtection model.KeyProtection) int
 		ReplaceIdentityKey   func(childComplexity int, identityKey string) int
+		RequestPair          func(childComplexity int, user string) int
 		RequestSignIn        func(childComplexity int, input model.SignInRequestInput) int
 		RevokeMyDevice       func(childComplexity int, deviceNumber int) int
 		SetHearVisible       func(childComplexity int, visible bool) int
@@ -262,6 +269,7 @@ type ComplexityRoot struct {
 		PrekeyCount       func(childComplexity int) int
 		Presence          func(childComplexity int, users []string) int
 		ServerInfo        func(childComplexity int) int
+		UserByEmail       func(childComplexity int, email string) int
 	}
 
 	RecordedTrack struct {
@@ -351,6 +359,7 @@ type MutationResolver interface {
 	RevokeMyDevice(ctx context.Context, deviceNumber int) (model.RevokeMyDeviceResult, error)
 	PairingToken(ctx context.Context) (*model.PairingToken, error)
 	ConfirmPair(ctx context.Context, user string) (model.PairState, error)
+	RequestPair(ctx context.Context, user string) (*model.PairingToken, error)
 	Unpair(ctx context.Context, user string) (bool, error)
 	Block(ctx context.Context, user string) (bool, error)
 	Unblock(ctx context.Context, user string) (bool, error)
@@ -375,6 +384,7 @@ type QueryResolver interface {
 	PrekeyCount(ctx context.Context) (*model.PrekeyCount, error)
 	PrekeyBundles(ctx context.Context, user string, routingToken *string) (*model.PrekeyBundles, error)
 	Contacts(ctx context.Context) ([]*model.Contact, error)
+	UserByEmail(ctx context.Context, email string) (*model.FoundUser, error)
 	Blocked(ctx context.Context) ([]string, error)
 	Devices(ctx context.Context) ([]*model.OwnDevice, error)
 	Presence(ctx context.Context, users []string) ([]*model.Presence, error)
@@ -601,6 +611,25 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.EnrollmentRejected.Reason(childComplexity), true
+
+	case "FoundUser.displayName":
+		if e.ComplexityRoot.FoundUser.DisplayName == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FoundUser.DisplayName(childComplexity), true
+	case "FoundUser.paired":
+		if e.ComplexityRoot.FoundUser.Paired == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FoundUser.Paired(childComplexity), true
+	case "FoundUser.user":
+		if e.ComplexityRoot.FoundUser.User == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FoundUser.User(childComplexity), true
 
 	case "Group.createdAt":
 		if e.ComplexityRoot.Group.CreatedAt == nil {
@@ -1111,6 +1140,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.ReplaceIdentityKey(childComplexity, args["identityKey"].(string)), true
+	case "Mutation.requestPair":
+		if e.ComplexityRoot.Mutation.RequestPair == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_requestPair_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.RequestPair(childComplexity, args["user"].(string)), true
 	case "Mutation.requestSignIn":
 		if e.ComplexityRoot.Mutation.RequestSignIn == nil {
 			break
@@ -1490,6 +1530,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.ServerInfo(childComplexity), true
+	case "Query.userByEmail":
+		if e.ComplexityRoot.Query.UserByEmail == nil {
+			break
+		}
+
+		args, err := ec.field_Query_userByEmail_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.UserByEmail(childComplexity, args["email"].(string)), true
 
 	case "RecordedTrack.blob":
 		if e.ComplexityRoot.RecordedTrack.Blob == nil {
@@ -1907,9 +1958,10 @@ extend type Mutation {
   "A new group owned by the caller's user, its only member. TOO_MANY_GROUPS past 200 owned."
   createGroup: Group!
   """
-  The owner invites user, a contact (paired, neither blocked the other; NOT_PAIRED or BLOCKED otherwise), to the
-  group. The invitation itself (the group's name, the owner's signed change) goes to the user's devices end to end;
-  this only lets them accept. GROUP_FULL past 50 members and invited. Inviting a member again changes nothing.
+  The owner invites user, anyone on the server (neither blocked the other; BLOCKED otherwise; since 2026-12-06 not
+  only contacts), to the group. The invitation itself (the group's name, the owner's signed change) goes to the
+  user's devices end to end, so until they answer the owner and they may fetch each other's prekey bundles and send
+  to each other as members do; this only lets them accept (a contact's phone accepts by itself). GROUP_FULL past 50 members and invited. Inviting a member again changes nothing.
   """
   inviteToGroup(group: ID!, user: String!): Group!
   "The caller's user, invited, joins the group. NOT_INVITED otherwise."
@@ -2146,6 +2198,11 @@ extend type Query {
   prekeyBundles(user: String!, routingToken: String): PrekeyBundles!
   "The users the caller is paired with, by name, with their identity keys and active devices."
   contacts: [Contact!]!
+  """
+  The user on this server with this email (any case), for Add someone and New group (2026-12-06): null when there is
+  none, or for the caller's own email. RATE_LIMITED past 30 lookups a minute.
+  """
+  userByEmail(email: String!): FoundUser
   "The users the caller blocked, by name."
   blocked: [String!]!
   "The devices of the caller's own user that are enrolled and not revoked, by device number."
@@ -2192,6 +2249,13 @@ extend type Mutation {
   devices get a PAIRED envelope, and the result is PAIRED; before that it is WAITING.
   """
   confirmPair(user: String!): PairState!
+  """
+  Asks to pair with user without meeting (Add someone by email, 2026-12-06): a pairing token of user made for the
+  caller, used as one read from their QR code (prekeyBundles, then the pair request, then confirmPair). It works only
+  for the caller's pair request, and user's phone asks them before confirming. UNKNOWN_USER, BLOCKED (either way),
+  RATE_LIMITED with 10 waiting from the caller.
+  """
+  requestPair(user: String!): PairingToken!
   "Removes the pair with user (and a pairing waiting): nothing is routed between the two from now on. False if there was none."
   unpair(user: String!): Boolean!
   "Refuses everything from user, until unblock: sends both ways, prekey bundles, pairing. The pair is kept."
@@ -2296,6 +2360,14 @@ type Contact {
   blocked: Boolean!
   "Its active devices, by device number."
   devices: [ContactDevice!]!
+}
+
+type FoundUser {
+  user: String!
+  "The name they gave for themselves when they joined by an invite; null otherwise."
+  displayName: String
+  "Whether the caller and they are paired already."
+  paired: Boolean!
 }
 
 type ContactDevice {
@@ -2814,6 +2886,18 @@ func (ec *executionContext) childFields_EnrolledDevice(ctx context.Context, fiel
 		return ec.fieldContext_EnrolledDevice_caCertificate(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type EnrolledDevice", field.Name)
+}
+
+func (ec *executionContext) childFields_FoundUser(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "user":
+		return ec.fieldContext_FoundUser_user(ctx, field)
+	case "displayName":
+		return ec.fieldContext_FoundUser_displayName(ctx, field)
+	case "paired":
+		return ec.fieldContext_FoundUser_paired(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type FoundUser", field.Name)
 }
 
 func (ec *executionContext) childFields_Group(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -3644,6 +3728,20 @@ func (ec *executionContext) field_Mutation_replaceIdentityKey_args(ctx context.C
 	return args, nil
 }
 
+func (ec *executionContext) field_Mutation_requestPair_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "user",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNString2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["user"] = arg0
+	return args, nil
+}
+
 func (ec *executionContext) field_Mutation_requestSignIn_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -3899,6 +3997,20 @@ func (ec *executionContext) field_Query_presence_args(ctx context.Context, rawAr
 		return nil, err
 	}
 	args["users"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_userByEmail_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "email",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNString2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["email"] = arg0
 	return args, nil
 }
 
@@ -4750,6 +4862,75 @@ func (ec *executionContext) _EnrollmentRejected_reason(ctx context.Context, fiel
 }
 func (ec *executionContext) fieldContext_EnrollmentRejected_reason(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("EnrollmentRejected", field, false, false, errors.New("field of type EnrollmentRejectedReason does not have child fields"))
+}
+
+func (ec *executionContext) _FoundUser_user(ctx context.Context, field graphql.CollectedField, obj *model.FoundUser) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_FoundUser_user(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.User, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_FoundUser_user(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("FoundUser", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _FoundUser_displayName(ctx context.Context, field graphql.CollectedField, obj *model.FoundUser) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_FoundUser_displayName(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.DisplayName, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_FoundUser_displayName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("FoundUser", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _FoundUser_paired(ctx context.Context, field graphql.CollectedField, obj *model.FoundUser) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_FoundUser_paired(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Paired, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_FoundUser_paired(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("FoundUser", field, false, false, errors.New("field of type Boolean does not have child fields"))
 }
 
 func (ec *executionContext) _Group_id(ctx context.Context, field graphql.CollectedField, obj *model.Group) (ret graphql.Marshaler) {
@@ -6683,6 +6864,50 @@ func (ec *executionContext) fieldContext_Mutation_confirmPair(ctx context.Contex
 	return fc, nil
 }
 
+func (ec *executionContext) _Mutation_requestPair(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_requestPair(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().RequestPair(ctx, fc.Args["user"].(string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *model.PairingToken) graphql.Marshaler {
+			return ec.marshalNPairingToken2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐPairingToken(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_requestPair(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_PairingToken(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_requestPair_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Mutation_unpair(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -8223,6 +8448,50 @@ func (ec *executionContext) fieldContext_Query_contacts(_ context.Context, field
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return ec.childFields_Contact(ctx, field)
 		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_userByEmail(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_userByEmail(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().UserByEmail(ctx, fc.Args["email"].(string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *model.FoundUser) graphql.Marshaler {
+			return ec.marshalOFoundUser2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐFoundUser(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_Query_userByEmail(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_FoundUser(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_userByEmail_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
 	}
 	return fc, nil
 }
@@ -11456,6 +11725,52 @@ func (ec *executionContext) _EnrollmentRejected(ctx context.Context, sel ast.Sel
 	return out
 }
 
+var foundUserImplementors = []string{"FoundUser"}
+
+func (ec *executionContext) _FoundUser(ctx context.Context, sel ast.SelectionSet, obj *model.FoundUser) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, foundUserImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("FoundUser")
+		case "user":
+			out.Values[i] = ec._FoundUser_user(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "displayName":
+			out.Values[i] = ec._FoundUser_displayName(ctx, field, obj)
+		case "paired":
+			out.Values[i] = ec._FoundUser_paired(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var groupImplementors = []string{"Group"}
 
 func (ec *executionContext) _Group(ctx context.Context, sel ast.SelectionSet, obj *model.Group) graphql.Marshaler {
@@ -12103,6 +12418,13 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 		case "confirmPair":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_confirmPair(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "requestPair":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_requestPair(ctx, field)
 			})
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
@@ -12794,6 +13116,25 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 				if res == graphql.Null {
 					atomic.AddUint32(&fs.Invalids, 1)
 				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "userByEmail":
+			field := field
+
+			innerFunc := func(ctx context.Context, _ *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_userByEmail(ctx, field)
 				return res
 			}
 
@@ -14572,6 +14913,13 @@ func (ec *executionContext) marshalOBoolean2ᚖbool(ctx context.Context, sel ast
 	_ = ctx
 	res := graphql.MarshalBoolean(*v)
 	return res
+}
+
+func (ec *executionContext) marshalOFoundUser2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐFoundUser(ctx context.Context, sel ast.SelectionSet, v *model.FoundUser) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return ec._FoundUser(ctx, sel, v)
 }
 
 func (ec *executionContext) unmarshalOHear2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐHear(ctx context.Context, v any) (*model.Hear, error) {

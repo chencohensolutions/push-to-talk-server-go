@@ -46,6 +46,8 @@ type Resolver struct {
 	Discovery func() *model.ServerDiscovery
 	// Removes a user and everything the server keeps of them (deleteAccount; the same as ptt-server user remove).
 	DeleteUser func(name string) error
+	// Counts userByEmail per user.
+	emailLookups lookupLimiter
 }
 
 // APIVersion is serverInfo.api: raised when a change needs newer apps.

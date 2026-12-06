@@ -16,6 +16,7 @@ import (
 	"github.com/chencohensolutions/push-to-talk-server-go/auth"
 	"github.com/chencohensolutions/push-to-talk-server-go/contacts"
 	"github.com/chencohensolutions/push-to-talk-server-go/graph/model"
+	"github.com/chencohensolutions/push-to-talk-server-go/invite"
 	"github.com/chencohensolutions/push-to-talk-server-go/livekit"
 	pb "github.com/chencohensolutions/push-to-talk-server-go/proto/pttv1"
 	"github.com/chencohensolutions/push-to-talk-server-go/relay"
@@ -194,6 +195,29 @@ func (r *mutationResolver) ConfirmPair(ctx context.Context, user string) (model.
 	return model.PairStatePaired, nil
 }
 
+// RequestPair is the resolver for the requestPair field.
+func (r *mutationResolver) RequestPair(ctx context.Context, user string) (*model.PairingToken, error) {
+	d, err := r.caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if r.Users.Find(user) == nil || user == d.User {
+		return nil, refusal(relay.UnknownUser)
+	}
+	if r.Relay.Book.Blocked(d.User, user) {
+		return nil, refusal(relay.Blocked)
+	}
+	token, expires, err := r.Relay.Book.NewRequestToken(user, d.User)
+	if errors.Is(err, contacts.ErrTooManyRequests) {
+		return nil, coded(CodeRateLimited, "%v", err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	log.Printf("%s asked to pair with %s by email", d.User, user)
+	return &model.PairingToken{Token: token, ExpiresAt: expires}, nil
+}
+
 // Unpair is the resolver for the unpair field.
 func (r *mutationResolver) Unpair(ctx context.Context, user string) (bool, error) {
 	d, err := r.caller(ctx)
@@ -319,6 +343,30 @@ func (r *queryResolver) Contacts(ctx context.Context) ([]*model.Contact, error) 
 		result = append(result, contact)
 	}
 	return result, nil
+}
+
+// UserByEmail is the resolver for the userByEmail field.
+func (r *queryResolver) UserByEmail(ctx context.Context, email string) (*model.FoundUser, error) {
+	d, err := r.caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !r.emailLookups.allow(d.User, r.Now()) {
+		return nil, coded(CodeRateLimited, "too many lookups: wait a minute")
+	}
+	address, err := invite.NormalizeEmail(email)
+	if err != nil {
+		return nil, nil
+	}
+	found := r.Users.FindByEmail(address)
+	if found == nil || found.Name == d.User {
+		return nil, nil
+	}
+	return &model.FoundUser{
+		User:        found.Name,
+		DisplayName: nonEmpty(found.DisplayName),
+		Paired:      r.Relay.Book.Paired(d.User, found.Name),
+	}, nil
 }
 
 // Blocked is the resolver for the blocked field.

@@ -86,8 +86,15 @@ Who may reach whom is in `pairs.json` (`pairs_file`; package `contacts`, written
   token up, takes it out of the envelopes, and records a pairing waiting in `pending`.
 - **`confirmPair(user)`** → `WAITING` or `PAIRED`: each side confirms once its phone checked the other (the secret,
   the names). It needs a pairing waiting between the two from the last 7 days (`NO_PAIRING` otherwise, so nobody pairs
-  without a QR code). When both confirmed, the pair is recorded and every device of both gets a `PAIRED` envelope
+  without a token: a QR code, an invite or a request by email). When both confirmed, the pair is recorded and every device of both gets a `PAIRED` envelope
   naming the other in `sender_user`.
+- **By email** (2026-12-06, hen: one door to add someone): **`userByEmail(email)`** → `{ user displayName paired }`
+  or null (nobody has it, or it is the caller's own), any case, at most 30 lookups a minute per user
+  (`RATE_LIMITED`). **`requestPair(user)`** → `{ token expiresAt }`: a pairing token of `user` made for the caller,
+  used exactly as one from their QR code (bundles, the pair request, `confirmPair`), but only by the caller's
+  pair request; counted against the caller (10 waiting at once, `RATE_LIMITED`), so requests never hold back the
+  user's own codes; `UNKNOWN_USER` for nobody or oneself, `BLOCKED` either way. The request carries no secret of the
+  user's phone, so their phone asks them (Add or Ignore) before it confirms.
 - **`unpair(user)`**: removes the pair and any pairing waiting; a new QR code is needed to pair again.
 - **`block(user)` / `unblock(user)`**: a block refuses everything between the two, both ways: Sends (`BLOCKED`), prekey
   bundles, pair requests with a token, `confirmPair`. The pair itself is kept, so `unblock` brings it back.
@@ -115,15 +122,17 @@ A phone gives its sender key only to members the owner's devices named, so a mem
 alone gets copies of group messages it can't open: no reader is added that way (the app's tests check that side).
 
 - `groups` lists the caller's groups (member or invited). `createGroup` makes one with the caller as owner and only
-  member (at most 200 owned). `inviteToGroup(group, user)`: the owner only (`NOT_OWNER`), and only a contact
-  (`NOT_PAIRED`, `BLOCKED`); at most 50 members and invited (`GROUP_FULL`). `acceptGroupInvite` makes an invited user a
+  member (at most 200 owned). `inviteToGroup(group, user)`: the owner only (`NOT_OWNER`), anyone on the server
+  (`UNKNOWN_USER`, `BLOCKED`; only contacts until 2026-12-06, when hen asked that groups take anyone); at most 50 members and invited (`GROUP_FULL`). `acceptGroupInvite` makes an invited user a
   member (`NOT_INVITED` otherwise). `leaveGroup` leaves or declines; the owner can't (`OWNER_CANT_LEAVE`) and deletes
   the group with `deleteGroup` instead. `removeFromGroup(group, user)` is the owner taking a member or invited user
   out. A group the caller isn't in is `NO_GROUP`, so ids can't be probed.
 - After every change the devices of everyone concerned (members, invited, and whoever just left or was taken out)
   get a `GROUP_CHANGED` envelope made by the server, with `group` set and no ciphertext; the phone fetches `groups`.
 - Members (accepted, not only invited) may fetch each other's `prekeyBundles` and send to each other pairwise without
-  being paired: that is how sender keys are handed out. Blocks still apply. Taken out, that ends at once. They still
+  being paired: that is how sender keys are handed out. The owner and someone invited to its group may too, until
+  they answer (the owner's phone sends its signed invitation end to end to one who may not be a contact); other
+  members reach them only once they joined. Blocks still apply. Taken out, that ends at once. They still
   pair by a QR code or an invite like anyone else (the third Send rule under /ws).
 - **A group Send** (`Send.group`) holds one `SENDER_KEY_MESSAGE` envelope with no recipient, encrypted once. The
   server copies it to every active device of every member but the sending device, leaving out members who blocked
