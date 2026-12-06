@@ -123,6 +123,14 @@ func (EnrollmentRejected) IsEnrollmentPreviewResult() {}
 
 func (EnrollmentRejected) IsEnrollDeviceResult() {}
 
+type FoundUser struct {
+	User string `json:"user"`
+	// The name they gave for themselves when they joined by an invite; null otherwise.
+	DisplayName *string `json:"displayName,omitempty"`
+	// Whether the caller and they are paired already.
+	Paired bool `json:"paired"`
+}
+
 type Group struct {
 	// 32 hex digits; what a group Send names.
 	ID    string `json:"id"`
