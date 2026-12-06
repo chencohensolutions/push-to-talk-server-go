@@ -13,14 +13,24 @@
     open.hidden = true;
     return;
   }
+  // Without Talk, the invite page comes back marked, so it stays to offer Play and the download (the download copies
+  // the invite, which needs a tap); the other pages download the APK as before.
+  var fallback = kind === 'invite' ? location.origin + location.pathname + '?nothing=1#' + words : release;
+  var cameBack = /[?&]nothing=1/.test(location.search);
   open.href = android
-    ? 'intent://' + kind + '?' + words + '#Intent;scheme=ptt;package=com.chencohen.ptt;S.browser_fallback_url=' + encodeURIComponent(release) + ';end'
+    ? 'intent://' + kind + '?' + words + '#Intent;scheme=ptt;package=com.chencohen.ptt;S.browser_fallback_url=' + encodeURIComponent(fallback) + ';end'
     : app;
   link.textContent = app;
   document.getElementById('copy').onclick = function () {
     navigator.clipboard && navigator.clipboard.writeText(app);
     this.textContent = this.getAttribute('data-done');
   };
+  // Onboarding (2026-12-06): Google Play carries the invite through the install (the install referrer, which Talk
+  // reads on its first start); a direct download copies it, for Talk's "Paste invite link".
+  var play = document.getElementById('play');
+  if (play) play.href += '&referrer=' + encodeURIComponent('invite=' + encodeURIComponent(app));
+  var download = document.getElementById('download');
+  if (download) download.addEventListener('click', function () { navigator.clipboard && navigator.clipboard.writeText(app); });
   // Straight into the app on Android, the page staying for when it isn't installed.
-  if (android) setTimeout(function () { location.href = open.href; }, 300);
+  if (android && !cameBack) setTimeout(function () { location.href = open.href; }, 300);
 })();
