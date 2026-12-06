@@ -109,13 +109,9 @@ func TestAGroupOfThree(t *testing.T) {
 	if g.Owner != "hen" || strings.Join(g.Members, ",") != "hen" {
 		t.Fatalf("a new group: %+v", g)
 	}
-	// Only the owner invites, and only its contacts.
+	// Only the owner invites (anyone on the server: TestAGroupTakesSomeoneWhoIsntAContact).
 	if _, code := env.groupOp(t, dana, "inviteToGroup", g.ID, "noa"); code != "NO_GROUP" {
 		t.Fatalf("someone outside inviting: %s", code)
-	}
-	env.addUser(t, "stranger")
-	if _, code := env.groupOp(t, hen, "inviteToGroup", g.ID, "stranger"); code != "NOT_PAIRED" {
-		t.Fatalf("inviting a user who isn't a contact: %s", code)
 	}
 	for _, user := range []string{"dana", "noa"} {
 		if _, code := env.groupOp(t, hen, "inviteToGroup", g.ID, user); code != "" {
@@ -299,5 +295,53 @@ func TestFellowMembersPairByQRCode(t *testing.T) {
 	}
 	if r := sharonSocket.send(t, pb.Envelope_MESSAGE, "", dev(hadar)); r.Status != pb.SendResult_ACCEPTED {
 		t.Fatalf("a fellow member without a token: %v", r)
+	}
+}
+
+// Since 2026-12-06 an owner may invite anyone on the server. Until they answer, the owner's phone and theirs reach each
+// other as members do (the signed invitation goes end to end), and nobody else in the group reaches them yet; a block
+// still refuses the invitation.
+func TestAGroupTakesSomeoneWhoIsntAContact(t *testing.T) {
+	env := newTestEnv(t)
+	env.addUsers(t, "hen", "dana", "grandma", "eli")
+	hen, dana, grandma, eli := env.phone(t, "hen"), env.phone(t, "dana"), env.phone(t, "grandma"), env.phone(t, "eli")
+	for _, p := range []*phone{hen, dana, grandma, eli} {
+		env.uploadKeys(t, p, ecKey())
+	}
+	henSocket, grandmaSocket := env.socket(t, hen), env.socket(t, grandma)
+	env.pair(t, dana, []store.Device{dev(dana)}, hen, henSocket)
+	g := env.createGroup(t, hen)
+	env.groupOp(t, hen, "inviteToGroup", g.ID, "dana")
+	env.groupOp(t, dana, "acceptGroupInvite", g.ID, "")
+
+	if _, problem := env.bundles(t, hen, "grandma", ""); !strings.HasPrefix(problem, "NOT_PAIRED") {
+		t.Fatalf("bundles of a stranger before the invitation: %s", problem)
+	}
+	if _, code := env.groupOp(t, hen, "inviteToGroup", g.ID, "grandma"); code != "" {
+		t.Fatalf("inviting someone who isn't a contact: %s", code)
+	}
+	grandmaSocket.envelopeOf(t, pb.Envelope_GROUP_CHANGED)
+	if _, problem := env.bundles(t, hen, "grandma", ""); problem != "" {
+		t.Fatalf("the owner fetching the invited one's bundles: %s", problem)
+	}
+	if _, problem := env.bundles(t, grandma, "hen", ""); problem != "" {
+		t.Fatalf("the invited one fetching the owner's bundles: %s", problem)
+	}
+	if r := henSocket.send(t, pb.Envelope_PREKEY_MESSAGE, "", dev(grandma)); r.Status != pb.SendResult_ACCEPTED {
+		t.Fatalf("the signed invitation to grandma: %v", r)
+	}
+	if _, problem := env.bundles(t, dana, "grandma", ""); !strings.HasPrefix(problem, "NOT_PAIRED") {
+		t.Fatalf("another member reaching someone only invited: %s", problem)
+	}
+	if _, code := env.groupOp(t, grandma, "acceptGroupInvite", g.ID, ""); code != "" {
+		t.Fatalf("grandma joins: %s", code)
+	}
+	if _, problem := env.bundles(t, dana, "grandma", ""); problem != "" {
+		t.Fatalf("members once she joined: %s", problem)
+	}
+
+	env.mutate(t, eli, "block", "hen")
+	if _, code := env.groupOp(t, hen, "inviteToGroup", g.ID, "eli"); code != "BLOCKED" {
+		t.Fatalf("inviting someone who blocked the owner: %s", code)
 	}
 }

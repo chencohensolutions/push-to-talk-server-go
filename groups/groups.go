@@ -148,6 +148,16 @@ func (b *Book) ShareGroup(a, c string) bool {
 	return slices.ContainsFunc(b.data.Groups, func(g Group) bool { return g.Member(a) && g.Member(c) })
 }
 
+// Invites says whether one of a and c owns a group the other is invited to (2026-12-06: an owner may invite anyone on
+// the server, so its phone must reach the invited one's to hand over the signed invitation before they are contacts).
+func (b *Book) Invites(a, c string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.ContainsFunc(b.data.Groups, func(g Group) bool {
+		return (g.Owner == a && g.IsInvited(c)) || (g.Owner == c && g.IsInvited(a))
+	})
+}
+
 // Create is a new group owned by owner, its only member.
 func (b *Book) Create(owner string) (Group, error) {
 	raw := make([]byte, 16)

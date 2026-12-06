@@ -46,9 +46,9 @@ func (r *mutationResolver) InviteToGroup(ctx context.Context, group string, user
 		return nil, refusal(relay.UnknownUser)
 	case r.Relay.Book.Blocked(d.User, user):
 		return nil, refusal(relay.Blocked)
-	case user != d.User && !r.Relay.Book.Paired(d.User, user):
-		return nil, refusal(relay.NotPaired)
 	}
+	// Anyone on the server may be invited, not only contacts (2026-12-06, hen: groups take anyone; one who isn't a
+	// contact answers the invitation, a contact's phone joins by itself).
 	g, err := r.Relay.Groups.Invite(group, d.User, user)
 	if err != nil {
 		return nil, groupError(err)

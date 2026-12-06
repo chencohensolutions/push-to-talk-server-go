@@ -153,8 +153,8 @@ func sortedNumbers(m map[int]int) []int {
 	return out
 }
 
-// MayFetchBundles says whether caller may fetch target's prekey bundles: its own user, a contact or a member of a
-// group caller is in (neither blocked the other), or with an unused pairing token of target (counted: a token allows
+// MayFetchBundles says whether caller may fetch target's prekey bundles: its own user, a contact, a member of a
+// group caller is in, or the owner or an invited one of a group of the other (neither blocked the other), or with an unused pairing token of target (counted: a token allows
 // a few fetches).
 func (r *Relay) MayFetchBundles(caller, target, routingToken string) error {
 	if r.Users.Find(target) == nil {
@@ -166,7 +166,7 @@ func (r *Relay) MayFetchBundles(caller, target, routingToken string) error {
 	if r.Book.Blocked(caller, target) {
 		return Blocked
 	}
-	if r.Book.Paired(caller, target) || r.ShareGroup(caller, target) {
+	if r.Book.Paired(caller, target) || r.ShareGroupOrInvite(caller, target) {
 		return nil
 	}
 	if routingToken != "" && r.Book.TokenFetch(routingToken, target) {
@@ -290,7 +290,7 @@ func (r *Relay) route(from store.Device, send *pb.Send) *pb.SendResult {
 		// A pair request (its envelopes carry a token) goes the token's way even between members of a group, who may
 		// otherwise reach each other without one: it must use the token up and record the pairing, or the confirmPair
 		// after it finds no pairing waiting (2026-12-04, two members of a group couldn't pair by QR code).
-		if !r.Book.Paired(from.User, other) && (carriesToken || !r.ShareGroup(from.User, other)) {
+		if !r.Book.Paired(from.User, other) && (carriesToken || !r.ShareGroupOrInvite(from.User, other)) {
 			// A pair request: every envelope for the recipient carries the same unused token of the recipient.
 			for _, e := range envelopes {
 				if e.GetRecipientUser() != other {
