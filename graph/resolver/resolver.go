@@ -94,7 +94,7 @@ func (r *Resolver) enrolledDevice(enrolled enroll.Enrolled) model.EnrolledDevice
 }
 
 func inviteModel(i invite.Invite) *model.Invite {
-	return &model.Invite{ID: i.ID, Email: nonEmpty(i.Email), CreatedAt: i.CreatedAt, ExpiresAt: i.ExpiresAt}
+	return &model.Invite{ID: i.ID, Email: nonEmpty(i.Email), Name: nonEmpty(i.Name), CreatedAt: i.CreatedAt, ExpiresAt: i.ExpiresAt}
 }
 
 func pairingModel(p invite.Pairing) *model.InvitePairing {

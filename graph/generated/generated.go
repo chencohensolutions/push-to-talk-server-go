@@ -108,6 +108,7 @@ type ComplexityRoot struct {
 		Email     func(childComplexity int) int
 		ExpiresAt func(childComplexity int) int
 		ID        func(childComplexity int) int
+		Name      func(childComplexity int) int
 	}
 
 	InviteEnrolled struct {
@@ -125,6 +126,7 @@ type ComplexityRoot struct {
 		ExpiresAt          func(childComplexity int) int
 		Inviter            func(childComplexity int) int
 		InviterDisplayName func(childComplexity int) int
+		Name               func(childComplexity int) int
 	}
 
 	InviteRejected struct {
@@ -166,7 +168,7 @@ type ComplexityRoot struct {
 		ConfirmPair          func(childComplexity int, user string) int
 		CreateEnrollmentLink func(childComplexity int, user string) int
 		CreateGroup          func(childComplexity int) int
-		CreateInvite         func(childComplexity int, email *string) int
+		CreateInvite         func(childComplexity int, email *string, name *string, hours *int) int
 		CreateLinkCode       func(childComplexity int) int
 		DeleteAccount        func(childComplexity int) int
 		DeleteGroup          func(childComplexity int, group string) int
@@ -180,6 +182,7 @@ type ComplexityRoot struct {
 		RecordCall           func(childComplexity int, call string, peer *string, group *string) int
 		RegisterPush         func(childComplexity int, token *string, notificationsEnabled bool) int
 		RemoveFromGroup      func(childComplexity int, group string, user string) int
+		RemoveInvitedUser    func(childComplexity int, user string) int
 		RenewCertificate     func(childComplexity int, csr string, keyProtection model.KeyProtection) int
 		ReplaceIdentityKey   func(childComplexity int, identityKey string) int
 		RevokeMyDevice       func(childComplexity int, deviceNumber int) int
@@ -325,10 +328,11 @@ type MutationResolver interface {
 	LeaveGroup(ctx context.Context, group string) (bool, error)
 	RemoveFromGroup(ctx context.Context, group string, user string) (*model.Group, error)
 	DeleteGroup(ctx context.Context, group string) (bool, error)
-	CreateInvite(ctx context.Context, email *string) (*model.CreatedInvite, error)
+	CreateInvite(ctx context.Context, email *string, name *string, hours *int) (*model.CreatedInvite, error)
 	CancelInvite(ctx context.Context, id string) (bool, error)
 	EnrollWithInvite(ctx context.Context, input model.InviteEnrollInput) (model.InviteEnrollResult, error)
 	AcceptInvite(ctx context.Context, code string) (model.InviteAcceptResult, error)
+	RemoveInvitedUser(ctx context.Context, user string) (bool, error)
 	UploadPrekeys(ctx context.Context, input model.UploadPrekeysInput) (*model.PrekeyCount, error)
 	ReplaceIdentityKey(ctx context.Context, identityKey string) (bool, error)
 	RevokeMyDevice(ctx context.Context, deviceNumber int) (model.RevokeMyDeviceResult, error)
@@ -640,6 +644,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Invite.ID(childComplexity), true
+	case "Invite.name":
+		if e.ComplexityRoot.Invite.Name == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Invite.Name(childComplexity), true
 
 	case "InviteEnrolled.device":
 		if e.ComplexityRoot.InviteEnrolled.Device == nil {
@@ -691,6 +701,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.InvitePreview.InviterDisplayName(childComplexity), true
+	case "InvitePreview.name":
+		if e.ComplexityRoot.InvitePreview.Name == nil {
+			break
+		}
+
+		return e.ComplexityRoot.InvitePreview.Name(childComplexity), true
 
 	case "InviteRejected.reason":
 		if e.ComplexityRoot.InviteRejected.Reason == nil {
@@ -897,7 +913,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.ComplexityRoot.Mutation.CreateInvite(childComplexity, args["email"].(*string)), true
+		return e.ComplexityRoot.Mutation.CreateInvite(childComplexity, args["email"].(*string), args["name"].(*string), args["hours"].(*int)), true
 	case "Mutation.createLinkCode":
 		if e.ComplexityRoot.Mutation.CreateLinkCode == nil {
 			break
@@ -1026,6 +1042,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.RemoveFromGroup(childComplexity, args["group"].(string), args["user"].(string)), true
+	case "Mutation.removeInvitedUser":
+		if e.ComplexityRoot.Mutation.RemoveInvitedUser == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_removeInvitedUser_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.RemoveInvitedUser(childComplexity, args["user"].(string)), true
 	case "Mutation.renewCertificate":
 		if e.ComplexityRoot.Mutation.RenewCertificate == nil {
 			break
@@ -1843,7 +1870,7 @@ type Group {
 # enrolled here redeems it with acceptInvite. Both answer a pairing token of the inviter, which the phone uses as one
 # read from the inviter's QR code.
 #
-# Errors a device acts on carry a code in extensions.code: INVITES_OFF, INVALID_EMAIL, RATE_LIMITED.
+# Errors a device acts on carry a code in extensions.code: INVITES_OFF, INVALID_EMAIL, RATE_LIMITED, NOT_YOURS.
 
 extend type Query {
   "The caller's invites that are waiting to be used, newest first."
@@ -1854,11 +1881,13 @@ extend type Query {
 
 extend type Mutation {
   """
-  An invite from the caller's user, working once, for 7 days: its code (for the link) and its passcode (six digits,
-  sent beside the link). The caller's phone sends both to the friend; the server sends nothing. With email, only
-  that address can redeem it. RATE_LIMITED with 5 waiting; INVITES_OFF when the server's owner turned invites off.
+  An invite from the caller's user, working once, for hours (1 to 168; 168, 7 days, when not given): its code (for
+  the link) and its passcode (six digits; the app puts it in the link too since 2026-12-06). The caller's phone sends
+  them to the friend; the server sends nothing. With email, only that address can redeem it. name is the friend's
+  name as the inviter typed it, which invitePreview gives the friend's join screen to start from. RATE_LIMITED with 5
+  waiting; INVITES_OFF when the server's owner turned invites off.
   """
-  createInvite(email: String): CreatedInvite!
+  createInvite(email: String, name: String, hours: Int): CreatedInvite!
   "Stops the caller's waiting invite id from working. False if there was none."
   cancelInvite(id: String!): Boolean!
   """
@@ -1869,6 +1898,12 @@ extend type Mutation {
   enrollWithInvite(input: InviteEnrollInput!): InviteEnrollResult! @public
   "Redeems an invite on a phone already enrolled here: a pairing token of the inviter."
   acceptInvite(code: String!): InviteAcceptResult!
+  """
+  Takes out user, who joined by the caller's invite (enrollWithInvite) in the last 7 days: the "Not them? Remove" of
+  the inviter's "joined" notice, for a link that reached someone else. The same as ptt-server user remove (their
+  devices revoked, their pairs, groups and queue dropped). NOT_YOURS otherwise.
+  """
+  removeInvitedUser(user: String!): Boolean!
 }
 
 type Invite {
@@ -1876,6 +1911,8 @@ type Invite {
   id: String!
   "The address only it may be redeemed with; null for whoever opens it."
   email: String
+  "The friend's name as the inviter typed it; null when none was given."
+  name: String
   createdAt: Time!
   expiresAt: Time!
 }
@@ -1915,6 +1952,8 @@ type InvitePreview {
   inviterDisplayName: String
   "The address the invite is for; null for anyone."
   email: String
+  "The friend's name as the inviter typed it, for the join screen's name field; null when none was given."
+  name: String
   expiresAt: Time!
 }
 
@@ -2665,6 +2704,8 @@ func (ec *executionContext) childFields_Invite(ctx context.Context, field graphq
 		return ec.fieldContext_Invite_id(ctx, field)
 	case "email":
 		return ec.fieldContext_Invite_email(ctx, field)
+	case "name":
+		return ec.fieldContext_Invite_name(ctx, field)
 	case "createdAt":
 		return ec.fieldContext_Invite_createdAt(ctx, field)
 	case "expiresAt":
@@ -3180,6 +3221,22 @@ func (ec *executionContext) field_Mutation_createInvite_args(ctx context.Context
 		return nil, err
 	}
 	args["email"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "name",
+		func(ctx context.Context, v any) (*string, error) {
+			return ec.unmarshalOString2ᚖstring(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["name"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "hours",
+		func(ctx context.Context, v any) (*int, error) {
+			return ec.unmarshalOInt2ᚖint(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["hours"] = arg2
 	return args, nil
 }
 
@@ -3384,6 +3441,20 @@ func (ec *executionContext) field_Mutation_removeFromGroup_args(ctx context.Cont
 		return nil, err
 	}
 	args["user"] = arg1
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_removeInvitedUser_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "user",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNString2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["user"] = arg0
 	return args, nil
 }
 
@@ -4678,6 +4749,29 @@ func (ec *executionContext) fieldContext_Invite_email(_ context.Context, field g
 	return graphql.NewScalarFieldContext("Invite", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
+func (ec *executionContext) _Invite_name(ctx context.Context, field graphql.CollectedField, obj *model.Invite) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Invite_name(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Name, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_Invite_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("Invite", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
 func (ec *executionContext) _Invite_createdAt(ctx context.Context, field graphql.CollectedField, obj *model.Invite) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -4909,6 +5003,29 @@ func (ec *executionContext) _InvitePreview_email(ctx context.Context, field grap
 	)
 }
 func (ec *executionContext) fieldContext_InvitePreview_email(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("InvitePreview", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _InvitePreview_name(ctx context.Context, field graphql.CollectedField, obj *model.InvitePreview) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_InvitePreview_name(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Name, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_InvitePreview_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("InvitePreview", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
@@ -5811,7 +5928,7 @@ func (ec *executionContext) _Mutation_createInvite(ctx context.Context, field gr
 		},
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Mutation().CreateInvite(ctx, fc.Args["email"].(*string))
+			return ec.Resolvers.Mutation().CreateInvite(ctx, fc.Args["email"].(*string), fc.Args["name"].(*string), fc.Args["hours"].(*int))
 		},
 		nil,
 		func(ctx context.Context, selections ast.SelectionSet, v *model.CreatedInvite) graphql.Marshaler {
@@ -5984,6 +6101,50 @@ func (ec *executionContext) fieldContext_Mutation_acceptInvite(ctx context.Conte
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Mutation_acceptInvite_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_removeInvitedUser(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_removeInvitedUser(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().RemoveInvitedUser(ctx, fc.Args["user"].(string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_removeInvitedUser(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_removeInvitedUser_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -10820,6 +10981,8 @@ func (ec *executionContext) _Invite(ctx context.Context, sel ast.SelectionSet, o
 			}
 		case "email":
 			out.Values[i] = ec._Invite_email(ctx, field, obj)
+		case "name":
+			out.Values[i] = ec._Invite_name(ctx, field, obj)
 		case "createdAt":
 			out.Values[i] = ec._Invite_createdAt(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -10958,6 +11121,8 @@ func (ec *executionContext) _InvitePreview(ctx context.Context, sel ast.Selectio
 			out.Values[i] = ec._InvitePreview_inviterDisplayName(ctx, field, obj)
 		case "email":
 			out.Values[i] = ec._InvitePreview_email(ctx, field, obj)
+		case "name":
+			out.Values[i] = ec._InvitePreview_name(ctx, field, obj)
 		case "expiresAt":
 			out.Values[i] = ec._InvitePreview_expiresAt(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -11323,6 +11488,13 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 		case "acceptInvite":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_acceptInvite(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "removeInvitedUser":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_removeInvitedUser(ctx, field)
 			})
 			if out.Values[i] == graphql.Null {
 				out.Invalids++

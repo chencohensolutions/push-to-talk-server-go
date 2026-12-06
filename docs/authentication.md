@@ -190,9 +190,11 @@ the friend and pair them with the inviter, so the friend needs no code from the 
 from the user's own mail app or any chat app (owner's decision, 2026-11-22: invitations go from client to client).
 So the server holds no mail account or password, and nothing it sends can be spoofed or land in spam.
 
-1. The inviter's phone calls `createInvite(email)`. The server keeps the invite in `invites.json` (`invites_file`):
-   a short `id`, the SHA-256 of its code, the SHA-256 of `<id>/<passcode>`, who made it, the email it is for
-   (optional, lower case), and when it expires, **7 days** on. The code (128 random bits, base64url) and the
+1. The inviter's phone calls `createInvite(email, name, hours)`. The server keeps the invite in `invites.json`
+   (`invites_file`): a short `id`, the SHA-256 of its code, the SHA-256 of `<id>/<passcode>`, who made it, the email
+   it is for (optional on the server, lower case; the app asks for it, 2026-12-06), the friend's `name` as the
+   inviter typed it (optional, at most 64 characters, given back by `invitePreview` for the friend's join screen),
+   and when it expires: `hours` on (1 to 168), or **7 days** without it. The app asks for 24 hours. The code (128 random bits, base64url) and the
    passcode (six random digits) are answered once, and only their hashes are kept. At most 5 invites wait per user;
    `invites` lists them and `cancelInvite(id)` stops one.
 2. The phone builds the link: the server part as in an enrollment link (`server`, `fingerprint`, `key`, `address`),
@@ -217,12 +219,13 @@ So the server holds no mail account or password, and nothing it sends can be spo
    from step 2, so it accepts the request without a tap, and marks the contact "not verified" until the two compare
    safety numbers: the link may have been forwarded.
 
-**Why the passcode isn't in the link.** With it in the link, the link alone would be enough, and anywhere the link
-alone ends up (a forwarded message, a link scanner, a chat backup, a screenshot of the QR code) could redeem it. Kept
-apart, the link alone does nothing, and an inviter who wants to can send the two by different ways. The cost is six
-digits to type. When the friend pastes the whole message into the app, it finds both and fills the passcode in. The
-one place the passcode is in the link (`p`) is the QR code the inviter's screen shows face to face: the friend is in
-the room, and scanning it is the whole invite. The server never sees the link, so this is the phones' choice.
+**The passcode is in the link** (`p`) since 2026-12-06 (hen: onboarding must be one tap; nobody should wait for an
+approval or type a code). Until then it went beside the link, so the link alone did nothing. Now the link alone is
+enough, so whoever it reaches first (a forwarded message, a chat backup) can redeem it. What limits that: it works
+once, the app makes it for 24 hours, and the inviter's phone says "<name> joined" with **Remove**:
+`removeInvitedUser(user)` takes out a user who joined by the caller's invite in the last 7 days, as `ptt-server user
+remove` does (`NOT_YOURS` for anyone else). The server never sees the link, so where the passcode goes is the phones'
+choice; the server still checks it, and older apps still send it beside the link.
 
 **The user.** The email is the unique part of an invited user: no two users share one, compared in lower case. **No
 email is verified any more**: with an email-bound invite, the email is the one the inviter typed (whoever has the link
