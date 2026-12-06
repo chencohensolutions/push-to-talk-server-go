@@ -211,6 +211,17 @@ func (s *Store) Find(code string) (Invite, bool) {
 	return Invite{}, false
 }
 
+// byID is the invite id, pending or not.
+func (s *Store) byID(id string) (Invite, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at := slices.IndexFunc(s.invites, func(i Invite) bool { return i.ID == id })
+	if at < 0 {
+		return Invite{}, false
+	}
+	return s.invites[at], true
+}
+
 // Use marks the pending invite id used by user. False when it was used, canceled or expired meanwhile: an invite
 // works once, even when two requests race.
 func (s *Store) Use(id, user string) (bool, error) {

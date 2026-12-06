@@ -84,3 +84,30 @@ func enrollmentMail(user auth.User, code string, expiresAt time.Time, serverURL 
 		int(time.Until(expiresAt).Round(time.Minute).Minutes()))
 	return "Talk: enroll your phone", body
 }
+
+// mailSignIn mails user the sign-in link a friend's invite asked for (invite.Service.RequestSignIn): its web form,
+// which opens Talk on the phone, and the ptt://signin link itself. Only the phone that asked can use it.
+func (s *server) mailSignIn(user auth.User, link string, expiresAt time.Time) error {
+	if s.mail == nil {
+		return errors.New("the server can't send mail")
+	}
+	if user.Email == "" {
+		return errors.New("the user has no email")
+	}
+	subject, body := signInMail(user, link, expiresAt)
+	return s.mail.Send(user.Email, subject, body)
+}
+
+// signInMail is the email with a sign-in link.
+func signInMail(user auth.User, link string, expiresAt time.Time) (string, string) {
+	name := user.DisplayName
+	if name == "" {
+		name = user.Name
+	}
+	body := fmt.Sprintf("Hi %s,\n\nTo sign back in to Talk, open this link on the phone you asked from:\n\n%s\n\n", name, webLink(link))
+	body += "If it doesn't open, copy this link and paste it in Talk:\n\n" + link + "\n\n"
+	body += fmt.Sprintf("It works once, until %s (%d minutes), and only on that phone. If you didn't ask for it, ignore "+
+		"this email: nobody can sign in with it on another phone.\n", expiresAt.Local().Format("15:04 MST"),
+		int(time.Until(expiresAt).Round(time.Minute).Minutes()))
+	return "Talk: sign back in", body
+}

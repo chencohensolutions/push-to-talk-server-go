@@ -47,13 +47,18 @@ type Service struct {
 	limiter    *enroll.Limiter
 	now        func() time.Time
 
-	mu    sync.Mutex
-	wrong map[string]int // wrong passcodes, by invite id; in memory, so a restart starts the count again
+	// Mails a sign-in link (signin.go); nil when the server sends no mail.
+	SignInMail SignInMail
+
+	mu      sync.Mutex
+	wrong   map[string]int    // wrong passcodes, by invite id; in memory, so a restart starts the count again
+	mailed  map[string]int    // sign-in links mailed, by invite id
+	signIns map[string]signIn // mailed sign-in links waiting, by their token's hash
 }
 
 func NewService(store *Store, users *auth.Users, enrollment *enroll.Service, book *contacts.Book, now func() time.Time) *Service {
 	return &Service{Store: store, Users: users, Enrollment: enrollment, Book: book, limiter: enroll.NewLimiter(now),
-		now: now, wrong: map[string]int{}}
+		now: now, wrong: map[string]int{}, mailed: map[string]int{}, signIns: map[string]signIn{}}
 }
 
 // Create makes an invite from by, for email when it isn't empty, with the friend's name as the inviter typed it
@@ -94,7 +99,10 @@ type Preview struct {
 	InviterDisplayName string
 	Email              string
 	// The friend's name as the inviter typed it; empty when none was given.
-	Name      string
+	Name string
+	// The display name (or user name) of the user who already has the invite's email: "Welcome back"; empty for a
+	// new friend.
+	Account   string
 	ExpiresAt time.Time
 }
 
@@ -118,8 +126,15 @@ func (s *Service) Preview(clientIP, code string) (Preview, Rejection) {
 		return Preview{}, rejection
 	}
 	inviter := s.Users.Find(invite.InvitedBy)
+	account := ""
+	if user := s.Account(invite.Email); user != nil && user.Name != invite.InvitedBy {
+		account = user.DisplayName
+		if account == "" {
+			account = user.Name
+		}
+	}
 	return Preview{Inviter: invite.InvitedBy, InviterDisplayName: inviter.DisplayName, Email: invite.Email,
-		Name: invite.Name, ExpiresAt: invite.ExpiresAt}, ""
+		Name: invite.Name, Account: account, ExpiresAt: invite.ExpiresAt}, ""
 }
 
 // RemoveWindow is how long after joining by an invite the inviter may take the new user out again (RemoveInvited):

@@ -48,7 +48,7 @@ func (r *mutationResolver) CreateInvite(ctx context.Context, email *string, name
 	case err != nil:
 		return nil, err
 	}
-	return &model.CreatedInvite{Invite: inviteModel(created), Code: code, Passcode: passcode}, nil
+	return &model.CreatedInvite{Invite: inviteModel(created, r.Invites), Code: code, Passcode: passcode}, nil
 }
 
 // CancelInvite is the resolver for the cancelInvite field.
@@ -138,6 +138,58 @@ func (r *mutationResolver) RemoveInvitedUser(ctx context.Context, user string) (
 	return true, nil
 }
 
+// RequestSignIn is the resolver for the requestSignIn field.
+func (r *mutationResolver) RequestSignIn(ctx context.Context, input model.SignInRequestInput) (model.SignInRequestResult, error) {
+	if r.Invites == nil {
+		return model.InviteRejected{Reason: model.InviteRejectedReasonInvalidCode}, nil
+	}
+	ip := auth.ClientIPFromContext(ctx)
+	sent, rejection, err := r.Invites.RequestSignIn(ip, invite.SignInRequest{Code: input.Code, Passcode: input.Passcode,
+		Email: deref(input.Email), Challenge: input.Challenge})
+	if err != nil {
+		return nil, err
+	}
+	if rejection != "" {
+		log.Printf("A sign-in link by an invite refused from %s: %s", ip, rejection)
+		return model.InviteRejected{Reason: model.InviteRejectedReason(rejection)}, nil
+	}
+	return model.SignInSent{User: sent.User, DisplayName: nonEmpty(sent.DisplayName), Email: sent.Email, ExpiresAt: sent.ExpiresAt}, nil
+}
+
+// CompleteSignIn is the resolver for the completeSignIn field.
+func (r *mutationResolver) CompleteSignIn(ctx context.Context, input model.SignInInput) (model.InviteEnrollResult, error) {
+	if r.Invites == nil {
+		return model.InviteRejected{Reason: model.InviteRejectedReasonInvalidCode}, nil
+	}
+	csr, err := base64.StdEncoding.DecodeString(input.Csr)
+	if err != nil {
+		return model.InviteRejected{Reason: model.InviteRejectedReasonInvalidCsr}, nil
+	}
+	ip := auth.ClientIPFromContext(ctx)
+	enrolled, pairing, rejection, err := r.Invites.CompleteSignIn(ip, invite.SignInCompletion{
+		Token:    input.Token,
+		Verifier: input.Verifier,
+		Request: enroll.Request{
+			DeviceName:    input.DeviceName,
+			CSR:           csr,
+			KeyProtection: input.KeyProtection.String(),
+		},
+	})
+	if err != nil {
+		log.Printf("Signing in by a mailed link failed from %s: %v", ip, err)
+		return nil, fmt.Errorf("enrollment failed")
+	}
+	if rejection != "" {
+		log.Printf("Signing in by a mailed link rejected from %s: %s", ip, rejection)
+		return model.InviteRejected{Reason: model.InviteRejectedReason(rejection)}, nil
+	}
+	device := enrolled.Device
+	log.Printf("Enrolled device %q for user %s as device %d (serial %s, key %s), signed back in", device.Name, device.User,
+		device.DeviceNumber, device.Serial, device.KeyProtection)
+	result := r.enrolledDevice(enrolled)
+	return model.InviteEnrolled{Device: &result, Pairing: pairingModel(pairing)}, nil
+}
+
 // Invites is the resolver for the invites field.
 func (r *queryResolver) Invites(ctx context.Context) ([]*model.Invite, error) {
 	d, err := r.caller(ctx)
@@ -149,7 +201,7 @@ func (r *queryResolver) Invites(ctx context.Context) ([]*model.Invite, error) {
 		return out, nil
 	}
 	for _, i := range r.Resolver.Invites.Store.List(d.User) {
-		out = append(out, inviteModel(i))
+		out = append(out, inviteModel(i, r.Resolver.Invites))
 	}
 	return out, nil
 }
@@ -164,5 +216,5 @@ func (r *queryResolver) InvitePreview(ctx context.Context, code string) (model.I
 		return model.InviteRejected{Reason: model.InviteRejectedReason(rejection)}, nil
 	}
 	return model.InvitePreview{Inviter: preview.Inviter, InviterDisplayName: nonEmpty(preview.InviterDisplayName),
-		Email: nonEmpty(preview.Email), Name: nonEmpty(preview.Name), ExpiresAt: preview.ExpiresAt}, nil
+		Email: nonEmpty(preview.Email), Name: nonEmpty(preview.Name), Account: nonEmpty(preview.Account), ExpiresAt: preview.ExpiresAt}, nil
 }

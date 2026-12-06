@@ -303,6 +303,7 @@ func openServer(config auth.AppConfig) (*server, error) {
 			return nil, fmt.Errorf("failed to open the invites: %w", err)
 		}
 		s.invites = invite.NewService(invites, users, enrollment, book, time.Now)
+		s.invites.SignInMail = s.mailSignIn
 	}
 	return s, nil
 }
