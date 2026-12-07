@@ -403,6 +403,10 @@ func TestTwoUsersPairAndExchangeEnvelopes(t *testing.T) {
 			e.RoutingToken != "" || string(e.Ciphertext) != "ciphertext for hen" || e.ServerTimestamp == 0 {
 			t.Fatalf("hen got %v", e)
 		}
+		// The sender is told the time its envelopes got, the same on every device (it files its message there).
+		if e.ServerTimestamp != r.ServerTimestamp {
+			t.Fatalf("hen's envelope at %d, the SendResult says %d", e.ServerTimestamp, r.ServerTimestamp)
+		}
 		s.ack(t, e.Id)
 	}
 	// The token was for one message, and hen still can't answer before both confirm.

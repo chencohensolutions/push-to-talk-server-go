@@ -156,7 +156,7 @@ without one, `403` for a certificate outside the registry. Every message is bina
 | `Envelope` | server → device | `id sender_user sender_device recipient_user recipient_device type ciphertext server_timestamp` |
 | `Ack { ids }` | device → server | the envelopes are stored on the phone; the server deletes them from the queue |
 | `Send { client_id envelopes push_kind }` | device → server | one message, one envelope per device; `push_kind` is the wake-up it is worth ("Push" below) |
-| `SendResult { client_id status envelope_ids devices detail }` | server → device | `ACCEPTED`, or why not |
+| `SendResult { client_id status envelope_ids devices detail server_timestamp }` | server → device | `ACCEPTED`, or why not; with `ACCEPTED`, the `server_timestamp` its envelopes got (2026-12-07: the sender files its own message there, so every phone orders a chat the same, and learns how far its clock is from the server's) |
 | `Ping { id }` / `Pong { id }` | either way | answered with the same id |
 | `QueueEmpty` | server → device | everything queued at connect was sent; what follows is live |
 | `Presence { user online last_seen }` | server → device | a contact came online or went offline ("Presence" below) |
