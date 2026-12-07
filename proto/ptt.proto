@@ -193,6 +193,9 @@ message SendResult {
   repeated UserDevices devices = 4;
   // For the log, in English.
   string detail = 5;
+  // With ACCEPTED: the server_timestamp every envelope of the Send got (milliseconds since 1970, UTC). The sender's
+  // phone puts its own message at this time, so every phone orders the chat the same (2026-12-07).
+  int64 server_timestamp = 6;
 }
 
 message UserDevices {

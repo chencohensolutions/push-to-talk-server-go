@@ -399,6 +399,7 @@ func (r *Relay) queueIn(from store.Device, group string, envelopes []*pb.Envelop
 			r.liveBytes(q.To, q.Envelope)
 		}
 		result.Status = pb.SendResult_ACCEPTED
+		result.ServerTimestamp = now.UnixMilli()
 		return result
 	}
 	if err := r.Store.Enqueue(queued, store.Limits{Envelopes: maxQueuedEnvelopes, Bytes: maxQueuedBytes}, now); err != nil {
@@ -415,6 +416,8 @@ func (r *Relay) queueIn(from store.Device, group string, envelopes []*pb.Envelop
 		return result
 	}
 	result.Status = pb.SendResult_ACCEPTED
+	// The time every recipient sees on the envelopes: the sender's phone files its own message there too.
+	result.ServerTimestamp = now.UnixMilli()
 	for _, q := range queued {
 		r.wake(q.To)
 	}
