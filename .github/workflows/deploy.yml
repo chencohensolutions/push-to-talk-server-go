@@ -25,6 +25,12 @@ jobs:
     runs-on: [self-hosted, windows, ptt-production]
     timeout-minutes: 30
     steps:
+      # The runner may run as another Windows user than the one who made its work folder (2026-12-07: started at
+      # login by the "PTT autostart" task after a reboot): git then refuses the checkout as "dubious ownership".
+      # The folder is the runner's own, so it is marked safe for whoever runs it.
+      - name: Trust the work folder
+        run: git config --global --add safe.directory ($env:GITHUB_WORKSPACE -replace '\\', '/')
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Vet
