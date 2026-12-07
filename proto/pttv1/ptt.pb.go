@@ -1070,9 +1070,12 @@ type SendResult struct {
 	// Send, every member the envelope goes to, the sender's user with its other devices).
 	Devices []*UserDevices `protobuf:"bytes,4,rep,name=devices,proto3" json:"devices,omitempty"`
 	// For the log, in English.
-	Detail        string `protobuf:"bytes,5,opt,name=detail,proto3" json:"detail,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Detail string `protobuf:"bytes,5,opt,name=detail,proto3" json:"detail,omitempty"`
+	// With ACCEPTED: the server_timestamp every envelope of the Send got (milliseconds since 1970, UTC). The sender's
+	// phone puts its own message at this time, so every phone orders the chat the same (2026-12-07).
+	ServerTimestamp int64 `protobuf:"varint,6,opt,name=server_timestamp,json=serverTimestamp,proto3" json:"server_timestamp,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *SendResult) Reset() {
@@ -1138,6 +1141,13 @@ func (x *SendResult) GetDetail() string {
 		return x.Detail
 	}
 	return ""
+}
+
+func (x *SendResult) GetServerTimestamp() int64 {
+	if x != nil {
+		return x.ServerTimestamp
+	}
+	return 0
 }
 
 type UserDevices struct {
@@ -2109,14 +2119,15 @@ const file_proto_ptt_proto_rawDesc = "" +
 	"\x05group\x18\x04 \x01(\tR\x05group\x128\n" +
 	"\rgroup_devices\x18\x05 \x03(\v2\x13.ptt.v1.UserDevicesR\fgroupDevices\x12\x1c\n" +
 	"\tephemeral\x18\x06 \x01(\bR\tephemeral\x12\x1b\n" +
-	"\tpush_user\x18\a \x01(\tR\bpushUser\"\xf5\x02\n" +
+	"\tpush_user\x18\a \x01(\tR\bpushUser\"\xa0\x03\n" +
 	"\n" +
 	"SendResult\x12\x1b\n" +
 	"\tclient_id\x18\x01 \x01(\tR\bclientId\x121\n" +
 	"\x06status\x18\x02 \x01(\x0e2\x19.ptt.v1.SendResult.StatusR\x06status\x12!\n" +
 	"\fenvelope_ids\x18\x03 \x03(\tR\venvelopeIds\x12-\n" +
 	"\adevices\x18\x04 \x03(\v2\x13.ptt.v1.UserDevicesR\adevices\x12\x16\n" +
-	"\x06detail\x18\x05 \x01(\tR\x06detail\"\xac\x01\n" +
+	"\x06detail\x18\x05 \x01(\tR\x06detail\x12)\n" +
+	"\x10server_timestamp\x18\x06 \x01(\x03R\x0fserverTimestamp\"\xac\x01\n" +
 	"\x06Status\x12\x16\n" +
 	"\x12STATUS_UNSPECIFIED\x10\x00\x12\f\n" +
 	"\bACCEPTED\x10\x01\x12\x0e\n" +
