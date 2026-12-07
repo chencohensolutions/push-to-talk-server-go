@@ -201,7 +201,9 @@ commit there, then `deploy/deploy-windows.ps1` keeps the old program as `ptt-ser
 ptt-server and livekit-server, puts the new one in place, starts it with the folder's `start-ptt.ps1` and, if it isn't
 running ten seconds later, puts the old one back and fails the run. Actions › Deploy › Run workflow (on `release`)
 deploys again by hand. The repository and its Actions logs are public, so the script prints versions and process
-state, never the server log.
+state, never the server log. The job first marks its work folder as a safe git directory: the runner may run as
+another Windows user than the one who made the folder (after a reboot it starts from the "PTT autostart" task), and git
+refuses such a checkout as "dubious ownership" (2026-12-07).
 
 Setting up the runner, once, at the PC in an administrator's PowerShell (the steps and the one-time code are on
 GitHub: Settings › Actions › Runners › New self-hosted runner › Windows):
