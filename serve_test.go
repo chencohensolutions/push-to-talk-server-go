@@ -38,6 +38,8 @@ type testEnv struct {
 	roots  *x509.CertPool
 	// adminConfig points the admin commands (adminQuery) at this env's admin API.
 	adminConfig auth.AppConfig
+	// found is the server's discovery: its fingerprint and the publisher of its addresses.
+	found *serverDiscovery
 }
 
 func TestMain(m *testing.M) {
@@ -88,6 +90,7 @@ func newTestEnv(t *testing.T, configure ...func(*auth.AppConfig)) *testEnv {
 		MinFreeGB:      -1, // the test machine's free space isn't the point; TestUploadsLeaveTheDiskRoom sets its own
 		InvitesFile:    filepath.Join(dir, "invites.json"),
 		AppReleaseFile: filepath.Join(dir, "app-release.json"),
+		AddressesFile:  filepath.Join(dir, "addresses.json"),
 		DatabaseFile:   filepath.Join(dir, "ptt.db"),
 		EnrolledOnly:   true,
 	}.WithDefaults()
@@ -104,6 +107,7 @@ func newTestEnv(t *testing.T, configure ...func(*auth.AppConfig)) *testEnv {
 		t.Fatal(err)
 	}
 	s.discovery = d.forPhones
+	d.tellPhones(config, s.relay.Push)
 
 	pool := x509.NewCertPool()
 	pool.AddCert(caCert)
@@ -120,7 +124,7 @@ func newTestEnv(t *testing.T, configure ...func(*auth.AppConfig)) *testEnv {
 	adminConfig := config
 	adminConfig.AdminAddr = strings.TrimPrefix(admin.URL, "http://")
 	adminConfig.AdminTokenFile = tokenFile
-	return &testEnv{server: s, public: public, admin: admin, roots: pool, adminConfig: adminConfig}
+	return &testEnv{server: s, public: public, admin: admin, roots: pool, adminConfig: adminConfig, found: d}
 }
 
 func writePEM(t *testing.T, path, kind string, der []byte) {

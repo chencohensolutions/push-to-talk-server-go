@@ -20,7 +20,9 @@ import (
 	"time"
 
 	"github.com/chencohensolutions/push-to-talk-server-go/auth"
+	"github.com/chencohensolutions/push-to-talk-server-go/discovery"
 	pb "github.com/chencohensolutions/push-to-talk-server-go/proto/pttv1"
+	"github.com/chencohensolutions/push-to-talk-server-go/push"
 	"github.com/chencohensolutions/push-to-talk-server-go/store"
 	"github.com/coder/websocket"
 )
@@ -247,11 +249,11 @@ func TestAnOfflineDeviceIsWokenByPush(t *testing.T) {
 		m := fcm.next(t)
 		got[m.Token] = m
 	}
-	if m := got["dana-token"]; len(m.Data) != 1 || m.Data["kind"] != "message" || m.Android.Priority != "HIGH" ||
+	if m := got["dana-token"]; len(m.Data) != 2 || m.Data["where"] == "" || m.Data["kind"] != "message" || m.Android.Priority != "HIGH" ||
 		m.Android.TTL != "" || m.Android.CollapseKey != "message" {
 		t.Fatalf("dana's push: %+v", m)
 	}
-	if m := got["tablet-token"]; len(m.Data) != 1 || m.Data["kind"] != "sync" || m.Android.Priority != "NORMAL" ||
+	if m := got["tablet-token"]; len(m.Data) != 2 || m.Data["where"] == "" || m.Data["kind"] != "sync" || m.Android.Priority != "NORMAL" ||
 		m.Android.TTL != "86400s" || m.Android.CollapseKey != "sync" {
 		t.Fatalf("the tablet's push: %+v", m)
 	}
@@ -504,7 +506,7 @@ func TestAWarmPushIsHighPriorityAndShort(t *testing.T) {
 		m := fcm.next(t)
 		got[m.Token] = m
 	}
-	if m := got["dana-token"]; len(m.Data) != 1 || m.Data["kind"] != "warm" || m.Android.Priority != "HIGH" ||
+	if m := got["dana-token"]; len(m.Data) != 2 || m.Data["where"] == "" || m.Data["kind"] != "warm" || m.Android.Priority != "HIGH" ||
 		m.Android.TTL != "60s" || m.Android.CollapseKey != "warm" {
 		t.Fatalf("dana's warm push: %+v", m)
 	}
@@ -575,4 +577,63 @@ func TestCanHear(t *testing.T) {
 			t.Fatalf("a can-hear frame while hen hides it: %v", f)
 		}
 	}
+}
+
+// Every push says where the server is, sealed for its phones; when the server moves, every phone is pushed "moved",
+// connected or not, and the addresses are kept for the next start.
+func TestPushesSayWhereTheServerIs(t *testing.T) {
+	env, fcm := newPushEnv(t)
+	_, henTablet, danaPhone, henSocket, tabletSocket, danaSocket := pushedPair(t, env)
+	env.registerPush(t, danaPhone, "dana-token", true)
+	env.registerPush(t, henTablet, "tablet-token", true)
+	opens := func(m fcmMessage) string {
+		t.Helper()
+		sealed, err := base64.StdEncoding.DecodeString(m.Data["where"])
+		if err != nil {
+			t.Fatalf("where: %v", err)
+		}
+		r, err := discovery.Open(sealed, env.found.fingerprint)
+		if err != nil {
+			t.Fatalf("where doesn't open with the server's fingerprint: %v", err)
+		}
+		return fmt.Sprint(r.Addresses)
+	}
+
+	// A message's push (the tablet, connected, takes it over /ws).
+	env.closeSocket(t, danaSocket, danaPhone)
+	henSocket.sendKind(t, pb.PushKind_PUSH_MESSAGE, dev(danaPhone), dev(henTablet))
+	tabletSocket.envelope(t)
+	if m, now := fcm.next(t), fmt.Sprint(env.found.publisher.Current()); m.Token != "dana-token" || opens(m) != now {
+		t.Fatalf("the push's addresses: %s, the server's %s", opens(m), now)
+	}
+
+	// The server moved: both phones are told, the tablet while connected too.
+	moved := []string{"https://198.51.100.9:56400", "https://192.168.1.9:56400"}
+	env.found.publisher.Changed(moved, true)
+	got := map[string]fcmMessage{}
+	for range 2 {
+		m := fcm.next(t)
+		got[m.Token] = m
+	}
+	for _, token := range []string{"dana-token", "tablet-token"} {
+		if m := got[token]; m.Data["kind"] != "moved" || m.Android.Priority != "NORMAL" || m.Android.TTL != "604800s" ||
+			m.Android.CollapseKey != "moved" || opens(m) == "" {
+			t.Fatalf("%s's moved push: %+v", token, m)
+		}
+	}
+
+	// The addresses are kept for the next start, which reads them back.
+	kept, err := os.ReadFile(env.adminConfig.AddressesFile)
+	if err != nil || !strings.Contains(string(kept), "198.51.100.9") {
+		t.Fatalf("addresses.json: %s %v", kept, err)
+	}
+	again := &serverDiscovery{fingerprint: env.found.fingerprint, publisher: &discovery.Publisher{}}
+	again.tellPhones(env.adminConfig, push.New(nil, env.enrollment.Registry, nil))
+	if fmt.Sprint(again.publisher.Kept) != fmt.Sprint(moved) {
+		t.Fatalf("read back: %v", again.publisher.Kept)
+	}
+
+	// A change that isn't a move (only an IPv6 address) is kept, and pushes nothing.
+	env.found.publisher.Changed(append(moved, "https://[2001:db8::9]:56400"), false)
+	fcm.none(t, 200*time.Millisecond)
 }

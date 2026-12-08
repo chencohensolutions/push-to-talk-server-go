@@ -5,9 +5,13 @@ import (
 	"crypto/ed25519"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +20,7 @@ import (
 	"github.com/chencohensolutions/push-to-talk-server-go/discovery"
 	"github.com/chencohensolutions/push-to-talk-server-go/graph/model"
 	"github.com/chencohensolutions/push-to-talk-server-go/portmap"
+	"github.com/chencohensolutions/push-to-talk-server-go/push"
 )
 
 // Finding the server whose address changes (docs/discovery.md). This server publishes where it is in the BitTorrent
@@ -59,6 +64,38 @@ func newServerDiscovery(config auth.AppConfig, leaf *x509.Certificate, key any) 
 		d.publisher.Node, d.publisher.Key = dhtNode, d.key
 	}
 	return d, nil
+}
+
+// tellPhones has pushes carry where the server is (sealed for its phones), and has every phone pushed "moved" when its
+// addresses change, also while it was off: the last ones seen are kept in config.json's addresses_file
+// (docs/discovery.md, "How a phone reconnects").
+func (d *serverDiscovery) tellPhones(config auth.AppConfig, pusher *push.Pusher) {
+	if pusher == nil {
+		return
+	}
+	pusher.Where = func() string {
+		sealed, err := discovery.Sealed(d.publisher.Current(), d.fingerprint, time.Now())
+		if err != nil {
+			return ""
+		}
+		return base64.StdEncoding.EncodeToString(sealed)
+	}
+	var kept struct {
+		Addresses []string `json:"addresses"`
+	}
+	if raw, err := os.ReadFile(config.AddressesFile); err == nil && json.Unmarshal(raw, &kept) == nil {
+		d.publisher.Kept = kept.Addresses
+	}
+	d.publisher.Changed = func(addresses []string, moved bool) {
+		kept.Addresses = addresses
+		raw, _ := json.MarshalIndent(kept, "", "  ")
+		if err := auth.WriteAtomic(config.AddressesFile, append(raw, '\n'), 0o600); err != nil {
+			log.Printf("Discovery: keeping the addresses in %s: %v", config.AddressesFile, err)
+		}
+		if moved {
+			log.Printf("Discovery: the server moved to %v; pushed to %d devices", addresses, pusher.Moved())
+		}
+	}
 }
 
 // serverPorts is what the server asks the router to forward: its own TCP port, and with LiveKit its media ports
