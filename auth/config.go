@@ -88,6 +88,9 @@ type AppConfig struct {
 	AppReleases string `json:"app_releases,omitempty"`
 	// The latest app release seen (default app-release.json).
 	AppReleaseFile string `json:"app_release_file,omitempty"`
+	// Where the server was last seen to be (default addresses.json), so a move while it was off is pushed to the
+	// phones when it starts.
+	AddressesFile string `json:"addresses_file,omitempty"`
 	// Loopback-only listener for the admin GraphQL API (default 127.0.0.1:8082).
 	AdminAddr string `json:"admin_addr"`
 	// Token for the admin API, rewritten on every server start (default admin.token).
@@ -167,6 +170,7 @@ const (
 	DefaultAdminAddr      = "127.0.0.1:8082"
 	DefaultAppReleases    = "chencohensolutions/push-to-talk-kmp"
 	DefaultAppReleaseFile = "app-release.json"
+	DefaultAddressesFile  = "addresses.json"
 	DefaultAdminTokenFile = "admin.token"
 )
 
@@ -298,6 +302,9 @@ func (c AppConfig) WithDefaults() AppConfig {
 	}
 	if c.AppReleaseFile == "" {
 		c.AppReleaseFile = DefaultAppReleaseFile
+	}
+	if c.AddressesFile == "" {
+		c.AddressesFile = DefaultAddressesFile
 	}
 	if c.AdminAddr == "" {
 		c.AdminAddr = DefaultAdminAddr
