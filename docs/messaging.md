@@ -209,7 +209,8 @@ revoked or expired otherwise.
 ## Push (FCM)
 
 From phase 3 a phone holds no socket in the background: a data-only FCM message wakes it, it connects to `/ws` and
-takes its queue. The push carries **only the kind of wake-up**: no ids, no names, no sizes, no content. The server
+takes its queue. The push carries **only the kind of wake-up and where the server is**, sealed: no ids, no names, no
+sizes, no content. The server
 sends it through FCM's HTTP v1 API with a service account (`fcm` in config.json, docs/install.md); without one the
 server runs with no push, says so once in the log, and `serverInfo.push` is false.
 
@@ -258,7 +259,7 @@ push `sync`; Presence frames are never queued and never push.
 ```json
 { "message": {
     "token": "<the device's FCM token>",
-    "data": { "kind": "message" },
+    "data": { "kind": "message", "where": "<base64 of the sealed record>" },
     "android": { "priority": "HIGH", "collapse_key": "message" } } }
 ```
 
@@ -269,11 +270,20 @@ push `sync`; Presence frames are never queued and never push.
 | `talk` | `HIGH` (notifications on), `NORMAL` otherwise | `30s` | `talk` |
 | `call` | `HIGH` (notifications on), `NORMAL` otherwise | `30s` | `call` |
 | `app_update` | `NORMAL` | `604800s` (a week) | `app_update` |
+| `moved` | `NORMAL` | `604800s` (a week) | `moved` |
 
 `app_update` comes from no Send: the server sends it to every device with a token, connected or not, when it sees a
 new release of the app (docs/install.md, "App updates"). The phone then reads `appRelease` and offers the update.
 
-`data.kind` is the only key in `data`, so the app reads it in `onMessageReceived` and connects. FCM lowers the
+`moved` (2026-12-08, hen) comes from no Send either: the server sends it to every device with a token, connected or
+not, when its address changed (docs/discovery.md, "Telling the phones"), so a phone finds it at once instead of
+after its next DHT lookup.
+
+`data.where` (2026-12-08) is where the server is now: the same sealed record it publishes in the DHT
+(docs/discovery.md), in standard base64, sealed again for each push. Only who knows the server's fingerprint (its
+phones) can open it, so FCM sees no address. A phone that opens it keeps the addresses first among the ones it tries.
+
+The app reads `data.kind` in `onMessageReceived` and connects. FCM lowers the
 priority of an app whose high-priority pushes don't end in a notification, which is why the server sends `HIGH` only
 to devices that said they show notifications, and only for kinds that show something; the app still checks
 `RemoteMessage.getPriority()`.

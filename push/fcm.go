@@ -115,13 +115,15 @@ func parseRSAKey(text string) (*rsa.PrivateKey, error) {
 	return key, nil
 }
 
-// Wake is one push: the kind of wake-up (the only data it carries) and how FCM treats it.
+// Wake is one push: the kind of wake-up, where the server is now, and how FCM treats it.
 type Wake struct {
 	Kind string
 	// High priority ("HIGH") or normal ("NORMAL").
 	High bool
 	// How long FCM keeps the message for a device that is offline; 0 is FCM's default (4 weeks).
 	TTL time.Duration
+	// Where the server is now: its record sealed as in the DHT, in base64 (Pusher.Where); "" for none.
+	Where string
 }
 
 // ErrUnregistered is a token FCM answered as gone: the app was uninstalled, or the token is for another project or
@@ -147,9 +149,13 @@ func (f *FCM) Send(ctx context.Context, token string, m Wake) error {
 	if m.TTL > 0 {
 		android["ttl"] = fmt.Sprintf("%ds", int(m.TTL/time.Second))
 	}
+	data := map[string]string{"kind": m.Kind}
+	if m.Where != "" {
+		data["where"] = m.Where
+	}
 	body, _ := json.Marshal(map[string]any{"message": map[string]any{
 		"token":   token,
-		"data":    map[string]string{"kind": m.Kind},
+		"data":    data,
 		"android": android,
 	}})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,

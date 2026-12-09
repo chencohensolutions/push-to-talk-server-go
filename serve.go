@@ -141,6 +141,7 @@ func serve(ctx context.Context, config auth.AppConfig, stopped func()) {
 		close(unmapped)
 	} else {
 		s.discovery = d.forPhones
+		d.tellPhones(config, s.relay.Push)
 		mapPorts(running, config, d, unmapped)
 		go d.publisher.Run(running)
 	}

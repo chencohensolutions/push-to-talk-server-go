@@ -1,5 +1,5 @@
 // Package push wakes devices that have no open /ws through Firebase Cloud Messaging: a data-only message holding
-// only the kind of wake-up, debounced per device, high priority only where it ends in a notification. See
+// only the kind of wake-up and where the server is now (sealed), debounced per device, high priority only where it ends in a notification. See
 // docs/messaging.md, "Push".
 package push
 
@@ -91,6 +91,10 @@ type Pusher struct {
 	Window     time.Duration
 	RetryAfter time.Duration
 	Now        func() time.Time
+	// Where is where the server is now, sealed for its phones (discovery.Sealed, base64), put in every push so a
+	// phone that lost the server's address learns the new one from any push (docs/messaging.md, "Push"); nil or ""
+	// puts nothing.
+	Where func() string
 
 	mu      sync.Mutex
 	devices map[store.Device]*debounce
@@ -178,6 +182,7 @@ func (p *Pusher) push(d store.Device, kind Kind) {
 		return
 	}
 	m := kind.wake(target.NotificationsEnabled)
+	m.Where = p.where()
 	wait := p.RetryAfter
 	for attempt := 1; ; attempt++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -206,11 +211,38 @@ func (p *Pusher) push(d store.Device, kind Kind) {
 // AppUpdateTTL is how long FCM keeps an "app_update" push for a phone that is off.
 const AppUpdateTTL = 7 * 24 * time.Hour
 
+// MovedTTL is how long FCM keeps a "moved" push for a phone that is off (the newest replaces an older one).
+const MovedTTL = 7 * 24 * time.Hour
+
+// where is Where's answer, or "".
+func (p *Pusher) where() string {
+	if p.Where == nil {
+		return ""
+	}
+	return p.Where()
+}
+
 // AppUpdate tells every device with a push token that a new release of the app is out (package apprelease): a
 // normal-priority "app_update" push, kept a week, sent to connected devices too (the app takes it while open as
 // well). The phone then reads appRelease and offers the update. The pushes go one after another, in the background;
 // AppUpdate answers how many devices they go to.
 func (p *Pusher) AppUpdate() int {
+	return p.everyone(Wake{Kind: "app_update", TTL: AppUpdateTTL}, "about the app update")
+}
+
+// Moved tells every device with a push token where the server is now, after its address changed (the home line's IP,
+// the router, the LAN): a normal-priority "moved" push with Where, kept a week, so a phone finds the server again at
+// once instead of waiting for the DHT. It answers how many devices the pushes go to.
+func (p *Pusher) Moved() int {
+	if !p.On() {
+		return 0
+	}
+	return p.everyone(Wake{Kind: "moved", TTL: MovedTTL, Where: p.where()}, "that the server moved")
+}
+
+// everyone sends m to every device with a push token, connected or not, one after another in the background, and
+// answers how many devices that is.
+func (p *Pusher) everyone(m Wake, what string) int {
 	if !p.On() {
 		return 0
 	}
@@ -227,7 +259,6 @@ func (p *Pusher) AppUpdate() int {
 			targets = append(targets, target)
 		}
 	}
-	m := Wake{Kind: "app_update", TTL: AppUpdateTTL}
 	go func() {
 		for _, t := range targets {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -238,10 +269,10 @@ func (p *Pusher) AppUpdate() int {
 					log.Printf("Push to device %d of %s: dropping its token: %v", t.DeviceNumber, t.User, err)
 				}
 			} else if err != nil {
-				log.Printf("Push (app_update) to device %d of %s: %v", t.DeviceNumber, t.User, err)
+				log.Printf("Push (%s) to device %d of %s: %v", m.Kind, t.DeviceNumber, t.User, err)
 			}
 		}
-		log.Printf("Push: told %d devices about the app update", len(targets))
+		log.Printf("Push: told %d devices %s", len(targets), what)
 	}()
 	return len(targets)
 }

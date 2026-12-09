@@ -93,8 +93,14 @@ func seal(r Record, fingerprint string) ([]byte, error) {
 	}
 }
 
-// open reads a sealed record.
-func open(sealed []byte, fingerprint string) (Record, error) {
+// Sealed is addresses as a record sealed for fingerprint, at, as the DHT keeps it: what a push carries to the phones
+// (docs/messaging.md, "Push"), so a phone learns where the server is now without asking the DHT.
+func Sealed(addresses []string, fingerprint string, at time.Time) ([]byte, error) {
+	return seal(Record{V: 1, Addresses: addresses, At: at.UTC()}, fingerprint)
+}
+
+// Open reads a sealed record (from the DHT, or from a push).
+func Open(sealed []byte, fingerprint string) (Record, error) {
 	key, err := sealKey(fingerprint)
 	if err != nil {
 		return Record{}, err

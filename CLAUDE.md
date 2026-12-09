@@ -82,7 +82,7 @@ bin/protoc --plugin=protoc-gen-go=bin/protoc-gen-go --go_out=. \
 
 - The admin commands read `config.json` and `admin.token` in the current folder (or beside the program), so run them
   from the server folder.
-- `config.json`, `certs/`, `users.json`, `devices.json`, `devices.revoked.json`, `pairs.json`, `groups.json`, `blobs/`, `livekit.yaml`, `livekit.keys`, `invites.json`, `app-release.json`,
+- `config.json`, `certs/`, `users.json`, `devices.json`, `devices.revoked.json`, `pairs.json`, `groups.json`, `blobs/`, `livekit.yaml`, `livekit.keys`, `invites.json`, `app-release.json`, `addresses.json`,
   `ptt.db`, `admin.token`, `gmail-client.json`, `gmail.token` and the FCM service-account key (`*-firebase-adminsdk-*.json`) are gitignored local state.
   `config.example.json` shows the shape. A second server for testing runs from its own folder with its own `port`
   and `admin_addr`, and `"port_mapping": false` so it leaves the router to the real one (docs/install.md).
@@ -116,7 +116,8 @@ fields); introspection is blocked too. Resolvers get the user with `auth.FromCon
   P-256 only), the `Registry` (`devices.json` plus `devices.revoked.json`; device numbers picked under its lock),
   `Service.Enroll` / `Renew`.
 - `certs`: the CA and server certificate setup makes, without OpenSSL.
-- `discovery`: server ids, `Fingerprint`, the DHT key, the sealed record, the publisher, STUN, `Own` addresses.
+- `discovery`: server ids, `Fingerprint`, the DHT key, the sealed record (also in every push, `Sealed`), the publisher
+  (`Changed`, `Moved`: pushed to the phones), STUN, `Own` addresses.
 - `portmap`: UPnP IGD and NAT-PMP, a `Mapper` of `{proto, port}` that maps, renews and removes.
 - `store`: SQLite (`ptt.db`, modernc.org/sqlite, pure Go): the devices' public keys and one-time prekeys, and the
   message queue, one row per (recipient device, envelope).
@@ -140,7 +141,7 @@ fields); introspection is blocked too. Resolvers get the user with `auth.FromCon
   (`ServeHTTP`, github.com/coder/websocket), presence (`presence.go`: online users, last seen, the Presence frames),
   `Revoked` (closes sockets, drops keys and queues) and the hourly `Sweep`.
 - `push`: FCM's HTTP v1 API (`fcm.go`: the service account, the RS256 JWT sign-in, standard library only) and the
-  `Pusher` (the kinds, priorities and TTLs, the per-device debounce, retries, dropping gone tokens).
+  `Pusher` (`Where` in every push, `Moved`; the kinds, priorities and TTLs, the per-device debounce, retries, dropping gone tokens).
 - `proto`: `ptt.proto` and its generated Go code in `proto/pttv1` (google.golang.org/protobuf).
 - `apprelease`: follows the app's GitHub releases hourly (`app_releases`, `app-release.json`), answers `appRelease`
   and has the `Pusher` send `app_update` to every phone for a new one (or on `ptt-server app-update --push`) (docs/install.md, "App updates").
