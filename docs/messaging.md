@@ -273,7 +273,8 @@ push `sync`; Presence frames are never queued and never push.
 | `moved` | `NORMAL` | `604800s` (a week) | `moved` |
 
 `app_update` comes from no Send: the server sends it to every device with a token, connected or not, when it sees a
-new release of the app (docs/install.md, "App updates"). The phone then reads `appRelease` and offers the update.
+new release of the app (docs/install.md, "App updates"). The phone then reads `appRelease` and offers the update. It is
+also sent when main's test build (`debug-latest`) changes: test builds take that one, the others find nothing newer.
 
 `moved` (2026-12-08, hen) comes from no Send either: the server sends it to every device with a token, connected or
 not, when its address changed (docs/discovery.md, "Telling the phones"), so a phone finds it at once instead of
