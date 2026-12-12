@@ -30,6 +30,9 @@ type Resolver struct {
 	MailEnrollment func(user auth.User, code string, expiresAt time.Time) error
 	// AppReleases follows the app's releases (checkAppRelease); nil when app_releases is "none".
 	AppReleases *apprelease.Watcher
+	// TestBuildPush pushes app_update to the devices running a test build (push.Pusher.TestBuild) and answers how
+	// many; nil when the server can't push.
+	TestBuildPush func() int
 }
 
 func (r *Resolver) revoked(user string) {

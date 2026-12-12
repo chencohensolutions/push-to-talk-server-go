@@ -13,7 +13,7 @@ import (
 )
 
 // RegisterPush is the resolver for the registerPush field.
-func (r *mutationResolver) RegisterPush(ctx context.Context, token *string, notificationsEnabled bool) (bool, error) {
+func (r *mutationResolver) RegisterPush(ctx context.Context, token *string, notificationsEnabled bool, testBuild *bool) (bool, error) {
 	caller, err := r.caller(ctx)
 	if err != nil {
 		return false, err
@@ -30,7 +30,7 @@ func (r *mutationResolver) RegisterPush(ctx context.Context, token *string, noti
 			return false, coded(CodeInvalidToken, "an FCM token has no spaces, control or non-ASCII characters")
 		}
 	}
-	if err := r.Enrollment.Registry.SetPush(caller.User, caller.Number, text, notificationsEnabled); err != nil {
+	if err := r.Enrollment.Registry.SetPush(caller.User, caller.Number, text, notificationsEnabled, testBuild != nil && *testBuild); err != nil {
 		return false, err
 	}
 	return true, nil

@@ -11,9 +11,10 @@ extend type Mutation {
   show nothing). Call it after enrolling, whenever FCM gives a new token, and whenever the user or the system turns
   notifications on or off. A null or empty token removes the registration: no more pushes. A token another device
   had registered is taken from it. INVALID_TOKEN for a token over 4096 characters or with spaces or control
-  characters. True when stored.
+  characters. testBuild: the app is a test (debug) build, which updates from main's newest build; only those devices
+  are pushed app_update when it changes (docs/install.md, "Test builds"). True when stored.
   """
-  registerPush(token: String, notificationsEnabled: Boolean!): Boolean!
+  registerPush(token: String, notificationsEnabled: Boolean!, testBuild: Boolean): Boolean!
   """
   Shows or hides the caller's user's presence (online now, last seen) from its contacts. Hidden works both ways: a
   user who hides theirs sees nobody's. Visible unless set. Answers the setting now.

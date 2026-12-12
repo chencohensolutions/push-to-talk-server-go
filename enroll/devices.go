@@ -37,6 +37,9 @@ type Device struct {
 	// revoking clears them, and a token FCM answers as gone is dropped.
 	FCMToken             string `json:"fcm_token,omitempty"`
 	NotificationsEnabled bool   `json:"notifications_enabled,omitempty"`
+	// The device runs a test (debug) build of the app (registerPush's testBuild, 2026-12-12, hen): only these are
+	// pushed when main's test build changes (Pusher.TestBuild). A renewed certificate keeps it.
+	TestBuild bool `json:"test_build,omitempty"`
 	// When the device last reached the server with this certificate (a request or its /ws closing), to the minute:
 	// what Your devices shows (OwnDevice.lastSeenAt). Nil when it never did since this was kept (2026-11-22).
 	LastSeenAt *time.Time `json:"last_seen_at,omitempty"`
@@ -341,9 +344,9 @@ func (r *Registry) UseRenewal(serial string, at time.Time) (string, error) {
 }
 
 // SetPush records the FCM token of device number of user (every certificate of it not revoked: a renewal in flight
-// too), and whether it shows notifications; an empty token removes it. Another device that had the same token loses
+// too), whether it shows notifications and whether it runs a test build; an empty token removes it. Another device that had the same token loses
 // it: a token is one app install, so that device is gone or was enrolled again.
-func (r *Registry) SetPush(user string, number int, token string, notifications bool) error {
+func (r *Registry) SetPush(user string, number int, token string, notifications, testBuild bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	previous := append([]Device(nil), r.devices...)
@@ -356,7 +359,7 @@ func (r *Registry) SetPush(user string, number int, token string, notifications 
 				continue
 			}
 			found = true
-			d.FCMToken, d.NotificationsEnabled = token, notifications && token != ""
+			d.FCMToken, d.NotificationsEnabled, d.TestBuild = token, notifications && token != "", testBuild
 		case token != "" && d.FCMToken == token:
 			d.FCMToken, d.NotificationsEnabled = "", false
 		}

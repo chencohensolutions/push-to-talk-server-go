@@ -41,6 +41,12 @@ type Mutation {
   (`ptt-server app-update --push`). Fails when config.json's app_releases is "none" or GitHub can't be read.
   """
   checkAppRelease(push: Boolean! = false): AppReleaseCheck!
+  """
+  Pushes app_update to the devices running a test build of the app (registerPush's testBuild), now: main's newest
+  build is out (`ptt-server app-update --test-build`, which the server PC's runner runs right after the app's CI
+  publishes it). Answers how many devices were pushed.
+  """
+  pushTestBuild: Int!
 }
 
 "What checkAppRelease found."

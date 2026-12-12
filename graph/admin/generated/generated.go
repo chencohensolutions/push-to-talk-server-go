@@ -70,6 +70,7 @@ type ComplexityRoot struct {
 		AddUser              func(childComplexity int, email *string, name *string) int
 		CheckAppRelease      func(childComplexity int, push bool) int
 		CreateEnrollmentCode func(childComplexity int, user string) int
+		PushTestBuild        func(childComplexity int) int
 		RemoveUser           func(childComplexity int, name string) int
 		RestartLiveKit       func(childComplexity int) int
 		RevokeDevice         func(childComplexity int, serial string) int
@@ -105,6 +106,7 @@ type MutationResolver interface {
 	RevokeDevice(ctx context.Context, serial string) (*enroll.Device, error)
 	RestartLiveKit(ctx context.Context) (bool, error)
 	CheckAppRelease(ctx context.Context, push bool) (*model.AppReleaseCheck, error)
+	PushTestBuild(ctx context.Context) (int, error)
 }
 type QueryResolver interface {
 	Users(ctx context.Context) ([]*model.User, error)
@@ -269,6 +271,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.CreateEnrollmentCode(childComplexity, args["user"].(string)), true
+	case "Mutation.pushTestBuild":
+		if e.ComplexityRoot.Mutation.PushTestBuild == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Mutation.PushTestBuild(childComplexity), true
 	case "Mutation.removeUser":
 		if e.ComplexityRoot.Mutation.RemoveUser == nil {
 			break
@@ -491,6 +499,12 @@ type Mutation {
   (` + "`" + `ptt-server app-update --push` + "`" + `). Fails when config.json's app_releases is "none" or GitHub can't be read.
   """
   checkAppRelease(push: Boolean! = false): AppReleaseCheck!
+  """
+  Pushes app_update to the devices running a test build of the app (registerPush's testBuild), now: main's newest
+  build is out (` + "`" + `ptt-server app-update --test-build` + "`" + `, which the server PC's runner runs right after the app's CI
+  publishes it). Answers how many devices were pushed.
+  """
+  pushTestBuild: Int!
 }
 
 "What checkAppRelease found."
@@ -1634,6 +1648,29 @@ func (ec *executionContext) fieldContext_Mutation_checkAppRelease(ctx context.Co
 		return fc, err
 	}
 	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_pushTestBuild(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_pushTestBuild(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Mutation().PushTestBuild(ctx)
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_pushTestBuild(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("Mutation", field, true, true, errors.New("field of type Int does not have child fields"))
 }
 
 func (ec *executionContext) _Query_users(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
@@ -3265,6 +3302,13 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 		case "checkAppRelease":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_checkAppRelease(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "pushTestBuild":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_pushTestBuild(ctx, field)
 			})
 			if out.Values[i] == graphql.Null {
 				out.Invalids++

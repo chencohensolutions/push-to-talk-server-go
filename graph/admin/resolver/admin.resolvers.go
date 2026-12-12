@@ -142,6 +142,14 @@ func (r *mutationResolver) CheckAppRelease(ctx context.Context, push bool) (*mod
 		Pushed: result.Told}, nil
 }
 
+// PushTestBuild is the resolver for the pushTestBuild field.
+func (r *mutationResolver) PushTestBuild(ctx context.Context) (int, error) {
+	if r.TestBuildPush == nil {
+		return 0, nil
+	}
+	return r.TestBuildPush(), nil
+}
+
 // Users is the resolver for the users field.
 func (r *queryResolver) Users(ctx context.Context) ([]*model.User, error) {
 	active := r.activeDevices()

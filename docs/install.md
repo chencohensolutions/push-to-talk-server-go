@@ -262,15 +262,17 @@ it is signed with the phone's own app key. Android asks the user to confirm the 
 the app update themselves from its rolling `debug-latest` prerelease, main's newest build. So that they do it within
 minutes of a merge, the server reads `releases/tags/debug-latest` every two minutes too (`apprelease.TestBuilds`,
 with the last answer's ETag: GitHub doesn't count "not modified" against its 60 requests an hour), and when the APK on
-it changes it pushes `app_update` to every phone. A test build then reads debug-latest itself and installs it; a
-release or Play build reads `appRelease`, finds nothing newer and shows nothing. The first build seen after a start
+it changes it pushes `app_update` (kept a day) only to the phones that registered as test builds (`registerPush`'s
+`testBuild`, `test_build` in `devices.json`; 2026-12-12, hen: "update only my phone"). They read debug-latest and
+install it; other phones aren't pushed. The first build seen after a start
 isn't pushed (test builds also look each hour and when the app opens). It follows `app_releases`: `"none"` turns it
 off too.
 
 At once, too: right after the app's CI publishes debug-latest it sends this repository a `test-build`
 repository_dispatch (the app repository's `SERVER_DISPATCH_TOKEN` secret: a fine-grained token for this repository
 with Contents read and write). `.github/workflows/test-build.yml` runs on the server PC's self-hosted runner, like
-deploys, and runs `ptt-server app-update --push` in `C:\src\ptt-server`, so the phones are pushed seconds after the
+deploys, and runs `ptt-server app-update --test-build` (the admin `pushTestBuild`) in `C:\src\ptt-server`, so the
+test-build phones are pushed seconds after the
 build is out; nothing on the PC is opened to the internet. Without the secret, or with the runner down, the two-minute
 look still finds it.
 
