@@ -189,7 +189,7 @@ type ComplexityRoot struct {
 		LogCallEvent         func(childComplexity int, call string, peer *string, group *string, event string) int
 		PairingToken         func(childComplexity int) int
 		RecordCall           func(childComplexity int, call string, peer *string, group *string) int
-		RegisterPush         func(childComplexity int, token *string, notificationsEnabled bool) int
+		RegisterPush         func(childComplexity int, token *string, notificationsEnabled bool, testBuild *bool) int
 		RemoveFromGroup      func(childComplexity int, group string, user string) int
 		RemoveInvitedUser    func(childComplexity int, user string) int
 		RenewCertificate     func(childComplexity int, csr string, keyProtection model.KeyProtection) int
@@ -363,7 +363,7 @@ type MutationResolver interface {
 	Unpair(ctx context.Context, user string) (bool, error)
 	Block(ctx context.Context, user string) (bool, error)
 	Unblock(ctx context.Context, user string) (bool, error)
-	RegisterPush(ctx context.Context, token *string, notificationsEnabled bool) (bool, error)
+	RegisterPush(ctx context.Context, token *string, notificationsEnabled bool, testBuild *bool) (bool, error)
 	SetPresenceVisible(ctx context.Context, visible bool) (bool, error)
 	SetHearVisible(ctx context.Context, visible bool) (bool, error)
 	TalkToken(ctx context.Context, peer *string, group *string) (*model.TalkToken, error)
@@ -1095,7 +1095,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.ComplexityRoot.Mutation.RegisterPush(childComplexity, args["token"].(*string), args["notificationsEnabled"].(bool)), true
+		return e.ComplexityRoot.Mutation.RegisterPush(childComplexity, args["token"].(*string), args["notificationsEnabled"].(bool), args["testBuild"].(*bool)), true
 	case "Mutation.removeFromGroup":
 		if e.ComplexityRoot.Mutation.RemoveFromGroup == nil {
 			break
@@ -2415,9 +2415,10 @@ extend type Mutation {
   show nothing). Call it after enrolling, whenever FCM gives a new token, and whenever the user or the system turns
   notifications on or off. A null or empty token removes the registration: no more pushes. A token another device
   had registered is taken from it. INVALID_TOKEN for a token over 4096 characters or with spaces or control
-  characters. True when stored.
+  characters. testBuild: the app is a test (debug) build, which updates from main's newest build; only those devices
+  are pushed app_update when it changes (docs/install.md, "Test builds"). True when stored.
   """
-  registerPush(token: String, notificationsEnabled: Boolean!): Boolean!
+  registerPush(token: String, notificationsEnabled: Boolean!, testBuild: Boolean): Boolean!
   """
   Shows or hides the caller's user's presence (online now, last seen) from its contacts. Hidden works both ways: a
   user who hides theirs sees nobody's. Visible unless set. Answers the setting now.
@@ -3653,6 +3654,14 @@ func (ec *executionContext) field_Mutation_registerPush_args(ctx context.Context
 		return nil, err
 	}
 	args["notificationsEnabled"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "testBuild",
+		func(ctx context.Context, v any) (*bool, error) {
+			return ec.unmarshalOBoolean2ᚖbool(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["testBuild"] = arg2
 	return args, nil
 }
 
@@ -7050,7 +7059,7 @@ func (ec *executionContext) _Mutation_registerPush(ctx context.Context, field gr
 		},
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Mutation().RegisterPush(ctx, fc.Args["token"].(*string), fc.Args["notificationsEnabled"].(bool))
+			return ec.Resolvers.Mutation().RegisterPush(ctx, fc.Args["token"].(*string), fc.Args["notificationsEnabled"].(bool), fc.Args["testBuild"].(*bool))
 		},
 		nil,
 		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {

@@ -63,6 +63,7 @@ go run . enroll-code <user> | devices [user] | revoke <serial>
 go run . id | discovery                           # this server's id; check the DHT and the router from here
 go run . livekit update [version]                 # fetch LiveKit's release, check it, swap it in, restart it
 go run . app-update [--push]                      # read the app's release now; push app_update if new (or always)
+go run . app-update --test-build                  # push app_update now to the phones running a test build
 ```
 
 Deploying: merge main into the `release` branch; `.github/workflows/deploy.yml` builds and deploys it on the owner's
@@ -144,7 +145,8 @@ fields); introspection is blocked too. Resolvers get the user with `auth.FromCon
   `Pusher` (`Where` in every push, `Moved`; the kinds, priorities and TTLs, the per-device debounce, retries, dropping gone tokens).
 - `proto`: `ptt.proto` and its generated Go code in `proto/pttv1` (google.golang.org/protobuf).
 - `apprelease`: follows the app's GitHub releases hourly (`app_releases`, `app-release.json`), answers `appRelease`
-  and has the `Pusher` send `app_update` to every phone for a new one (or on `ptt-server app-update --push`) (docs/install.md, "App updates").
+  and has the `Pusher` send `app_update` to every phone for a new one (or on `ptt-server app-update --push`) (docs/install.md, "App updates"); `TestBuilds` follows main's
+  debug-latest and pushes only the test-build phones (`registerPush`'s `testBuild`; "Test builds").
 - `version`: `version/VERSION`.
 
 ## Conventions

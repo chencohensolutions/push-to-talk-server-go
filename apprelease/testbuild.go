@@ -20,8 +20,8 @@ const TestBuildEvery = 2 * time.Minute
 
 // TestBuilds follows debug-latest so that phones running a test build update within minutes of a merge to main
 // (2026-12-12, hen: "can it happen instantly without periodic check"). When its APK changes, Announce is called: the
-// server pushes app_update to every phone. A test build then reads debug-latest itself and installs it; a release or
-// Play build reads appRelease, finds nothing newer and does nothing. The first build seen after a start isn't
+// server pushes app_update to the phones that registered as test builds (registerPush's testBuild), which then read
+// debug-latest and install it. Other phones aren't pushed. The first build seen after a start isn't
 // announced (phones look when the app opens and every hour).
 type TestBuilds struct {
 	// Repo is owner/name (DefaultRepo); API is GitHub's API, or a test server.
@@ -131,6 +131,6 @@ func (t *TestBuilds) Check(ctx context.Context) (bool, error) {
 	if t.Announce != nil {
 		told = t.Announce(gh.Commit)
 	}
-	log.Printf("Test builds: main's build at %s is out: told %d devices (app_update)", short, told)
+	log.Printf("Test builds: main's build at %s is out: told %d test-build devices (app_update)", short, told)
 	return true, nil
 }

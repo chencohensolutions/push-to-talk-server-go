@@ -289,7 +289,7 @@ func openServer(config auth.AppConfig) (*server, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to open the app release: %w", err)
 		}
-		s.testBuilds = &apprelease.TestBuilds{Repo: config.AppReleases, Announce: func(string) int { return pusher.AppUpdate() }}
+		s.testBuilds = &apprelease.TestBuilds{Repo: config.AppReleases, Announce: func(string) int { return pusher.TestBuild() }}
 	}
 	if config.MailOn() {
 		gmail, err := mail.NewGmail(*config.Gmail)

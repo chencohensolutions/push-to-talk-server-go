@@ -214,9 +214,10 @@ sizes, no content. The server
 sends it through FCM's HTTP v1 API with a service account (`fcm` in config.json, docs/install.md); without one the
 server runs with no push, says so once in the log, and `serverInfo.push` is false.
 
-**Registering.** `registerPush(token, notificationsEnabled)` → `true` stores the calling device's FCM registration
-token and whether it shows notifications in the device registry (`fcm_token`, `notifications_enabled` in
-`devices.json`; a renewed certificate keeps them). A phone calls it after enrolling, whenever FCM gives it a new
+**Registering.** `registerPush(token, notificationsEnabled, testBuild)` → `true` stores the calling device's FCM
+registration token, whether it shows notifications, and whether the app is a test (debug) build in the device registry
+(`fcm_token`, `notifications_enabled`, `test_build` in `devices.json`; a renewed certificate keeps them). Only test
+builds are pushed for main's new test build (docs/install.md, "Test builds"). A phone calls it after enrolling, whenever FCM gives it a new
 token, and whenever notifications are turned on or off (by the user, or the system's permission). A null or empty
 token removes the registration. A token another device had is taken from it (a reinstalled app on the same phone).
 `INVALID_TOKEN` for a token over 4096 characters, or with spaces or control characters. `me.pushRegistered` and
@@ -274,7 +275,7 @@ push `sync`; Presence frames are never queued and never push.
 
 `app_update` comes from no Send: the server sends it to every device with a token, connected or not, when it sees a
 new release of the app (docs/install.md, "App updates"). The phone then reads `appRelease` and offers the update. It is
-also sent when main's test build (`debug-latest`) changes: test builds take that one, the others find nothing newer.
+also sent, kept a day, to only the test-build devices when main's test build (`debug-latest`) changes.
 
 `moved` (2026-12-08, hen) comes from no Send either: the server sends it to every device with a token, connected or
 not, when its address changed (docs/discovery.md, "Telling the phones"), so a phone finds it at once instead of

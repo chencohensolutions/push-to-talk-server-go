@@ -227,7 +227,17 @@ func (p *Pusher) where() string {
 // well). The phone then reads appRelease and offers the update. The pushes go one after another, in the background;
 // AppUpdate answers how many devices they go to.
 func (p *Pusher) AppUpdate() int {
-	return p.everyone(Wake{Kind: "app_update", TTL: AppUpdateTTL}, "about the app update")
+	return p.everyone(Wake{Kind: "app_update", TTL: AppUpdateTTL}, "about the app update", nil)
+}
+
+// TestBuildTTL is how long FCM keeps a test build's "app_update" for a phone that is off: a later build replaces it.
+const TestBuildTTL = 24 * time.Hour
+
+// TestBuild tells the devices running a test build of the app (registerPush's testBuild) that main's newest build is
+// out (apprelease.TestBuilds, `ptt-server app-update --test-build`): the same "app_update" push, which a test build
+// answers by reading debug-latest. Other devices aren't pushed. It answers how many devices the pushes go to.
+func (p *Pusher) TestBuild() int {
+	return p.everyone(Wake{Kind: "app_update", TTL: TestBuildTTL}, "about main's test build", func(d enroll.Device) bool { return d.TestBuild })
 }
 
 // Moved tells every device with a push token where the server is now, after its address changed (the home line's IP,
@@ -237,12 +247,12 @@ func (p *Pusher) Moved() int {
 	if !p.On() {
 		return 0
 	}
-	return p.everyone(Wake{Kind: "moved", TTL: MovedTTL, Where: p.where()}, "that the server moved")
+	return p.everyone(Wake{Kind: "moved", TTL: MovedTTL, Where: p.where()}, "that the server moved", nil)
 }
 
 // everyone sends m to every device with a push token, connected or not, one after another in the background, and
-// answers how many devices that is.
-func (p *Pusher) everyone(m Wake, what string) int {
+// answers how many devices that is; with only, the devices it takes.
+func (p *Pusher) everyone(m Wake, what string, only func(enroll.Device) bool) int {
 	if !p.On() {
 		return 0
 	}
@@ -255,7 +265,7 @@ func (p *Pusher) everyone(m Wake, what string) int {
 			continue
 		}
 		seen[key] = true
-		if target, ok := p.Registry.PushTarget(d.User, d.DeviceNumber, now); ok {
+		if target, ok := p.Registry.PushTarget(d.User, d.DeviceNumber, now); ok && (only == nil || only(target)) {
 			targets = append(targets, target)
 		}
 	}
