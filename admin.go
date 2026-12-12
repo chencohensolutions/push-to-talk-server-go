@@ -46,7 +46,7 @@ func (s *server) newAdminMux(token string) *http.ServeMux {
 		Resolvers: &resolver.Resolver{Config: s.config, UserStore: s.users, Enrollment: s.enrollment, Now: time.Now,
 			Revoked: s.relay.Revoked, LiveKitRestart: s.restartLiveKit,
 			AppReleases: s.appReleases, MailEnrollment: s.mailEnrollment(),
-			RemovedUser: s.removedUser},
+			RemovedUser: s.removedUser, TestBuildPush: s.relay.Push.TestBuild},
 	}))
 	srv.AddTransport(transport.POST{})
 

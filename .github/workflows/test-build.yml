@@ -2,9 +2,9 @@
 # without periodic check" and "can't it use the same door"). The app's build.yml, right after it publishes the
 # debug-latest prerelease, sends this repository a "test-build" repository_dispatch (with the SERVER_DISPATCH_TOKEN
 # secret it keeps). The job runs on the self-hosted runner on HEN-SERVER, as deploy.yml does, so nothing on the PC is
-# opened to the internet: the runner fetches its jobs from GitHub. It runs `ptt-server app-update --push` in the server
-# folder, which has the running server push app_update to every phone through its loopback admin API: test builds then
-# read debug-latest and install it, release and Play builds find nothing newer. apprelease.TestBuilds' two-minute look
+# opened to the internet: the runner fetches its jobs from GitHub. It runs `ptt-server app-update --test-build` in the
+# server folder, which has the running server push app_update through its loopback admin API to only the phones that
+# registered as test builds; they read debug-latest and install it. apprelease.TestBuilds' two-minute look
 # stays as the fallback (docs/install.md, "Test builds"). Only someone with write access can send a
 # repository_dispatch; a pull request can't run this.
 name: Test build
@@ -27,6 +27,6 @@ jobs:
     runs-on: [self-hosted, windows, ptt-production]
     timeout-minutes: 5
     steps:
-      - name: Push app_update to the phones
+      - name: Push app_update to the test-build phones
         working-directory: C:\src\ptt-server
-        run: .\ptt-server.exe app-update --push
+        run: .\ptt-server.exe app-update --test-build

@@ -637,3 +637,31 @@ func TestPushesSayWhereTheServerIs(t *testing.T) {
 	env.found.publisher.Changed(append(moved, "https://[2001:db8::9]:56400"), false)
 	fcm.none(t, 200*time.Millisecond)
 }
+
+// Main's test build (2026-12-12, hen: "update only my phone"): only devices that registered as test builds are pushed
+// app_update, by `ptt-server app-update --test-build` (pushTestBuild); renewing keeps the flag.
+func TestOnlyTestBuildsArePushedForMainsBuild(t *testing.T) {
+	env, fcm := newPushEnv(t)
+	_, henTablet, danaPhone, _, _, _ := pushedPair(t, env)
+	env.registerPush(t, danaPhone, "dana-token", true)
+	if r := env.graphql(t, henTablet.client, `mutation { registerPush(token: "tablet-token", notificationsEnabled: true, testBuild: true) }`, nil); len(r.Errors) > 0 {
+		t.Fatalf("registerPush with testBuild: %+v", r.Errors)
+	}
+	var data struct {
+		PushTestBuild int `json:"pushTestBuild"`
+	}
+	if err := adminQuery(env.adminConfig, `mutation { pushTestBuild }`, nil, &data); err != nil || data.PushTestBuild != 1 {
+		t.Fatalf("pushTestBuild = %d, %v; want 1", data.PushTestBuild, err)
+	}
+	if m := fcm.next(t); m.Token != "tablet-token" || m.Data["kind"] != "app_update" || m.Android.TTL != "86400s" {
+		t.Fatalf("the test build's push: %+v", m)
+	}
+	fcm.none(t, 300*time.Millisecond)
+
+	// Registering again without testBuild (an installed release build) takes the tablet out.
+	env.registerPush(t, henTablet, "tablet-token", true)
+	if err := adminQuery(env.adminConfig, `mutation { pushTestBuild }`, nil, &data); err != nil || data.PushTestBuild != 0 {
+		t.Fatalf("pushTestBuild after a release registration = %d, %v; want 0", data.PushTestBuild, err)
+	}
+	fcm.none(t, 300*time.Millisecond)
+}
