@@ -267,6 +267,13 @@ release or Play build reads `appRelease`, finds nothing newer and shows nothing.
 isn't pushed (test builds also look each hour and when the app opens). It follows `app_releases`: `"none"` turns it
 off too.
 
+At once, too: right after the app's CI publishes debug-latest it sends this repository a `test-build`
+repository_dispatch (the app repository's `SERVER_DISPATCH_TOKEN` secret: a fine-grained token for this repository
+with Contents read and write). `.github/workflows/test-build.yml` runs on the server PC's self-hosted runner, like
+deploys, and runs `ptt-server app-update --push` in `C:\src\ptt-server`, so the phones are pushed seconds after the
+build is out; nothing on the PC is opened to the internet. Without the secret, or with the runner down, the two-minute
+look still finds it.
+
 **By hand.** `ptt-server app-update` (run in the server folder, like the other admin commands) has the running server
 read the release now instead of at the next hour, and push `app_update` if it is new. `ptt-server app-update --push`
 pushes the latest release to every phone even when it was announced before: for phones that missed the push, or after
