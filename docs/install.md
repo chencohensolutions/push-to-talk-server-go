@@ -258,6 +258,22 @@ SHA-256, and its notes; null before the first read or with the watch off. A phon
 when `app_update` arrives. It downloads the APK from GitHub and installs it only when the file's SHA-256 matches and
 it is signed with the phone's own app key. Android asks the user to confirm the install.
 
+**Test builds** (2026-12-12, hen: "can it happen instantly without periodic check"). Phones running a debug build of
+the app update themselves from its rolling `debug-latest` prerelease, main's newest build. So that they do it within
+minutes of a merge, the server reads `releases/tags/debug-latest` every two minutes too (`apprelease.TestBuilds`,
+with the last answer's ETag: GitHub doesn't count "not modified" against its 60 requests an hour), and when the APK on
+it changes it pushes `app_update` to every phone. A test build then reads debug-latest itself and installs it; a
+release or Play build reads `appRelease`, finds nothing newer and shows nothing. The first build seen after a start
+isn't pushed (test builds also look each hour and when the app opens). It follows `app_releases`: `"none"` turns it
+off too.
+
+At once, too: right after the app's CI publishes debug-latest it sends this repository a `test-build`
+repository_dispatch (the app repository's `SERVER_DISPATCH_TOKEN` secret: a fine-grained token for this repository
+with Contents read and write). `.github/workflows/test-build.yml` runs on the server PC's self-hosted runner, like
+deploys, and runs `ptt-server app-update --push` in `C:\src\ptt-server`, so the phones are pushed seconds after the
+build is out; nothing on the PC is opened to the internet. Without the secret, or with the runner down, the two-minute
+look still finds it.
+
 **By hand.** `ptt-server app-update` (run in the server folder, like the other admin commands) has the running server
 read the release now instead of at the next hour, and push `app_update` if it is new. `ptt-server app-update --push`
 pushes the latest release to every phone even when it was announced before: for phones that missed the push, or after
