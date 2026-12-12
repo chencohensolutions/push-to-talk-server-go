@@ -71,6 +71,8 @@ type server struct {
 	talkBuffers *recorder.TalkBuffers
 	// Follows the app's releases and pushes app_update to the phones; nil when app_releases is "none".
 	appReleases *apprelease.Watcher
+	// Follows main's test build (debug-latest) and pushes app_update when it changes; nil with appReleases.
+	testBuilds *apprelease.TestBuilds
 	// Sends the enrollment links (config.json "gmail"); nil when the server sends no mail or can't.
 	mail mail.Sender
 	// liveRestart restarts the livekit-server this server runs (restartLiveKit); nil when it runs none.
@@ -149,6 +151,8 @@ func serve(ctx context.Context, config auth.AppConfig, stopped func()) {
 	if s.appReleases != nil {
 		log.Printf("App releases: followed hourly at github.com/%s; phones are pushed app_update for a new one", config.AppReleases)
 		go s.appReleases.Run(running)
+		log.Printf("Test builds: debug-latest followed every %v; phones are pushed app_update for a new one", apprelease.TestBuildEvery)
+		go s.testBuilds.Run(running)
 	}
 	if binary := liveKitBinary(config); binary != "" {
 		s.liveRestart = make(chan struct{}, 1)
@@ -285,6 +289,7 @@ func openServer(config auth.AppConfig) (*server, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to open the app release: %w", err)
 		}
+		s.testBuilds = &apprelease.TestBuilds{Repo: config.AppReleases, Announce: func(string) int { return pusher.AppUpdate() }}
 	}
 	if config.MailOn() {
 		gmail, err := mail.NewGmail(*config.Gmail)
