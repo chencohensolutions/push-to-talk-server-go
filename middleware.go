@@ -4,6 +4,8 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/chencohensolutions/push-to-talk-server-go/auth"
@@ -103,8 +105,9 @@ func withDeadlines(read, write time.Duration, next http.Handler) http.Handler {
 	})
 }
 
-// loggingListener logs every connection as it is accepted, before TLS: a client whose certificate the
-// handshake rejects still shows up here.
+// loggingListener logs connections as they are accepted, before TLS: a client whose certificate the handshake
+// rejects still shows up here. An address from the internet is logged once in ten minutes (quiet), since bots scan
+// the server's ports, 443 all day; addresses at home always are.
 type loggingListener struct {
 	net.Listener
 }
@@ -114,6 +117,58 @@ func (l *loggingListener) Accept() (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	log.Printf("Client attempting to connect from %s", conn.RemoteAddr())
+	if !connections.quiet(conn.RemoteAddr().String()) {
+		log.Printf("Client attempting to connect from %s", conn.RemoteAddr())
+	}
 	return conn, nil
+}
+
+// quietLog says which lines about an address to leave out: one from the internet already logged in the last ten
+// minutes. It keeps at most a few thousand addresses, forgetting them all when full.
+type quietLog struct {
+	mu   sync.Mutex
+	seen map[string]time.Time
+}
+
+var (
+	connections, handshakes quietLog
+	quietFor                = 10 * time.Minute
+)
+
+func (q *quietLog) quiet(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	if ip := net.ParseIP(host); ip == nil || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+		return false
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	now := time.Now()
+	if last, ok := q.seen[host]; ok && now.Sub(last) < quietFor {
+		return true
+	}
+	if q.seen == nil || len(q.seen) >= 4096 {
+		q.seen = map[string]time.Time{}
+	}
+	q.seen[host] = now
+	return false
+}
+
+// quietErrors is http.Server's error log: a failed TLS handshake from the internet (a scanner, mostly) is logged
+// once in ten minutes for each address; everything else as it comes.
+type quietErrors struct{}
+
+func (quietErrors) Write(line []byte) (int, error) {
+	const marker = "TLS handshake error from "
+	text := string(line)
+	if i := strings.Index(text, marker); i >= 0 {
+		addr, _, _ := strings.Cut(text[i+len(marker):], ": ")
+		if handshakes.quiet(addr) {
+			return len(line), nil
+		}
+	}
+	log.Print(text)
+	return len(line), nil
 }

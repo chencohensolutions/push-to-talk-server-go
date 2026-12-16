@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -277,8 +278,9 @@ func (c *Client) RemoveEverywhere(ctx context.Context, gone func(identity string
 // Run keeps livekit-server (binary, with its config file) running until ctx ends, starting it again after it exits:
 // at once the first time, then after a pause that grows to a minute. A value on restart stops it and starts it again
 // at once (after `ptt-server livekit update` put a new program there). The keys go to it in LIVEKIT_KEYS, not through
-// key_file: on Windows LiveKit refuses any key file, since Go reports every file there as readable by others.
-func Run(ctx context.Context, binary, configFile string, keys Keys, restart <-chan struct{}) {
+// key_file: on Windows LiveKit refuses any key file, since Go reports every file there as readable by others. env is
+// more of LiveKit's settings, as its LIVEKIT_ variables (RelayEnv).
+func Run(ctx context.Context, binary, configFile string, keys Keys, env []string, restart <-chan struct{}) {
 	wait := time.Second
 	for {
 		started := time.Now()
@@ -296,7 +298,7 @@ func Run(ctx context.Context, binary, configFile string, keys Keys, restart <-ch
 		cmd := exec.CommandContext(once, binary, "--config", configFile)
 		cmd.Stdout = logWriter{}
 		cmd.Stderr = logWriter{}
-		cmd.Env = append(os.Environ(), "LIVEKIT_KEYS="+keys.Key+": "+keys.Secret)
+		cmd.Env = append(append(os.Environ(), env...), "LIVEKIT_KEYS="+keys.Key+": "+keys.Secret)
 		log.Printf("LiveKit: starting %s --config %s", binary, configFile)
 		err := cmd.Run()
 		stop()
@@ -335,6 +337,20 @@ func (logWriter) Write(p []byte) (int, error) {
 		}
 	}
 	return len(p), nil
+}
+
+// TURNDomain is the name LiveKit's relay is given. LiveKit tells phones "turns:<it>:443"; ptt-server's /rtc puts
+// the address the phone reached the server at in its place, as TURN over plain TCP (RewriteICE), since a phone can
+// reach the relay only through the server's own port and LiveKit can't know which address that was.
+const TURNDomain = "turn.ptt-server.invalid"
+
+// RelayEnv turns LiveKit's relay (its TURN server) on for phones whose network blocks the media ports: TURN over
+// plain TCP on port, where LiveKit's TLS would be (external_tls: ptt-server passes the connections on, and the
+// media inside stays encrypted end to end). No UDP relay: a phone that can send UDP reaches UDP 7882 directly.
+// These are LiveKit's own LIVEKIT_TURN_* variables, so a livekit.yaml written before 2026-12-16 needs no change.
+func RelayEnv(port int) []string {
+	return []string{"LIVEKIT_TURN_ENABLED=true", "LIVEKIT_TURN_DOMAIN=" + TURNDomain,
+		"LIVEKIT_TURN_TLS_PORT=" + strconv.Itoa(port), "LIVEKIT_TURN_EXTERNAL_TLS=true", "LIVEKIT_TURN_UDP_PORT=0"}
 }
 
 // ConfigYAML is the livekit.yaml setup writes: signalling on loopback only (phones reach it through ptt-server's

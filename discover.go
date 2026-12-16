@@ -98,14 +98,18 @@ func (d *serverDiscovery) tellPhones(config auth.AppConfig, pusher *push.Pusher)
 	}
 }
 
-// serverPorts is what the server asks the router to forward: its own TCP port, and with LiveKit its media ports
-// (UDP 7882, TCP 7881) with the same numbers outside, since LiveKit tells the phones its own port numbers.
+// serverPorts is what the server asks the router to forward: its own TCP port, outside TCP 443 to it too (port_443),
+// and with LiveKit its media ports (UDP 7882, TCP 7881) with the same numbers outside, since LiveKit tells the
+// phones its own port numbers.
 func serverPorts(config auth.AppConfig) ([]portmap.Port, error) {
 	port, err := strconv.ParseUint(config.Port, 10, 16)
 	if err != nil {
 		return nil, fmt.Errorf("port %q: %w", config.Port, err)
 	}
 	ports := []portmap.Port{{Proto: portmap.TCP, Port: uint16(port)}}
+	if config.Port443On() && port != 443 {
+		ports = append(ports, portmap.Port{Proto: portmap.TCP, Port: uint16(port), Outside: 443, Exact: true})
+	}
 	if config.LiveKitOn() {
 		ports = append(ports, portmap.Port{Proto: portmap.UDP, Port: uint16(config.LiveKit.UDPPort), Exact: true},
 			portmap.Port{Proto: portmap.TCP, Port: uint16(config.LiveKit.TCPPort), Exact: true})
@@ -123,7 +127,7 @@ func mapPorts(running context.Context, config auth.AppConfig, d *serverDiscovery
 		return
 	}
 	m := portmap.NewMapper("ptt-server", ports...)
-	d.publisher.Mapped = func() string { return m.Current().URL() }
+	d.publisher.Mapped = m.URLs
 	go func() { m.Run(running); close(done) }()
 }
 
