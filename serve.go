@@ -9,12 +9,12 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/http/httputil"
 	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -65,6 +65,9 @@ type server struct {
 	// LiveKit's keys (talkToken) and its signalling, which /rtc passes to; nil without LiveKit.
 	liveKeys *livekit.Keys
 	rtc      http.Handler
+	// LiveKit's relay (TURN over TCP) on loopback, "127.0.0.1:7883", which the server's port passes connections
+	// that open with STUN to (relayListener); "" with the relay off.
+	turnAddr string
 	// Saves calls (recordCall); nil without LiveKit.
 	recorder *recorder.Recorder
 	// Follows the app's releases and pushes app_update to the phones; nil when app_releases is "none".
@@ -132,7 +135,11 @@ func serve(ctx context.Context, config auth.AppConfig, stopped func()) {
 	}
 	if binary := liveKitBinary(config); binary != "" {
 		s.liveRestart = make(chan struct{}, 1)
-		go livekit.Run(running, binary, config.LiveKit.ConfigFile, *s.liveKeys, s.liveRestart)
+		var env []string
+		if s.turnAddr != "" {
+			env = livekit.RelayEnv(config.LiveKit.TURNPort)
+		}
+		go livekit.Run(running, binary, config.LiveKit.ConfigFile, *s.liveKeys, env, s.liveRestart)
 	}
 	go serveAdmin(s)
 	go func() {
@@ -163,7 +170,8 @@ func serve(ctx context.Context, config auth.AppConfig, stopped func()) {
 		log.Fatalf("failed to listen: %v", err)
 	}
 	log.Printf("Listening on https://0.0.0.0:%s", config.Port)
-	log.Fatal(httpServer.Serve(tls.NewListener(&loggingListener{Listener: ln}, tlsConfig)))
+	httpServer.ErrorLog = log.New(quietErrors{}, "", 0)
+	log.Fatal(httpServer.Serve(tls.NewListener(newRelayListener(&loggingListener{Listener: ln}, s.turnAddr), tlsConfig)))
 }
 
 // openServer loads the users, the client CA's key (which signs enrolled devices) and the device registry.
@@ -236,9 +244,16 @@ func openServer(config auth.AppConfig) (*server, error) {
 		if s.recorder != nil {
 			s.recorder.Changed = recordingShown(s.relay.Live)
 		}
-		s.rtc = httputil.NewSingleHostReverseProxy(target)
+		// The relay needs LiveKit started with RelayEnv, so only a LiveKit that ptt-server runs has it.
+		if config.LiveKit.RelayOn() && config.LiveKit.Binary != "none" {
+			s.turnAddr = net.JoinHostPort("127.0.0.1", strconv.Itoa(config.LiveKit.TURNPort))
+		}
+		s.rtc = newRTCProxy(target, s.turnAddr != "")
 		log.Printf("Live talk: on, through LiveKit at %s (media on UDP %d and TCP %d)", config.LiveKit.URL,
 			config.LiveKit.UDPPort, config.LiveKit.TCPPort)
+		if s.turnAddr != "" {
+			log.Printf("Live talk: LiveKit's relay (TURN over TCP) is passed through port %s, for networks that block the media ports", config.Port)
+		}
 	} else {
 		log.Printf("Live talk: off (no livekit in config.json); talk goes by the clip path")
 	}

@@ -182,11 +182,11 @@ func TestSTUNAnswers(t *testing.T) {
 }
 
 func TestOwnAddresses(t *testing.T) {
-	got := Own("https://ptt.example:56400/", "", "56400", net.IPv4(203, 0, 113, 7))
+	got := Own("https://ptt.example:56400/", nil, "56400", net.IPv4(203, 0, 113, 7))
 	if len(got) < 2 || got[0] != "https://ptt.example:56400" || got[1] != "https://203.0.113.7:56400" {
 		t.Fatalf("own: %v", got)
 	}
-	if mapped := Own("", "https://203.0.113.7:40123", "56400", net.IPv4(203, 0, 113, 7)); mapped[0] != "https://203.0.113.7:40123" || mapped[1] != "https://203.0.113.7:56400" {
+	if mapped := Own("", []string{"https://203.0.113.7:40123", "https://203.0.113.7:443"}, "56400", net.IPv4(203, 0, 113, 7)); mapped[0] != "https://203.0.113.7:40123" || mapped[1] != "https://203.0.113.7:443" || mapped[2] != "https://203.0.113.7:56400" {
 		t.Fatalf("own with the router's mapping: %v", mapped)
 	}
 	if hp := HostPorts(append(got, "not a url", "https://[2001:db8::1]:56400/x")); hp[0] != "ptt.example:56400" || hp[len(hp)-1] != "[2001:db8::1]:56400" {

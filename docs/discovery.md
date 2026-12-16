@@ -75,11 +75,18 @@ them by hand:
   none, and removes the mappings when the server stops, before the process ends.
 - A `portmap.Mapper` maps a list of `{proto, port}`, **TCP or UDP**. In phase 1 the list is the server's own TCP
   `port` (`serverPorts` in `discover.go`). Phase 5b adds LiveKit's UDP 7882 and TCP 7881.
+- **Outside 443** (2026-12-16, hen): the router is also asked to forward outside TCP 443 to the server's `port`
+  (`Port.Outside`, `Exact`, so never moved to 444), because hotel, office and public Wi-Fi often let only the web's
+  ports out. That address is published right after the main one, so a phone tries 56400 first and 443 when it fails,
+  and keeps the one that answered. Live audio follows through LiveKit's relay on the same port (docs/install.md,
+  "LiveKit"). When another machine at home holds 443, the log says the router refused it and the rest works as
+  before. `"port_443": false` turns it off; a server whose `port` is 443 needs none.
 - When another machine holds the outside port, the next four are asked for and the one granted is published. A port
   marked `Exact` (LiveKit's, which tells phones its own port number) is never moved: it is mapped to the same number
   outside or not at all, and a NAT-PMP router that grants another number is asked to remove it again.
 - A port the router refuses is logged and asked for again at the next renewal; the others stay mapped.
-- The router's outside address for the server's TCP port goes first after `public_url` in the published addresses.
+- The router's outside addresses for the server's TCP port go first after `public_url` in the published addresses:
+  the main one, then outside 443.
 - **Carrier-grade NAT.** When the router's outside address isn't public (100.64.0.0/10 or a private range), the
   mapping can't help: the log says so once, with what to do (ask the provider for a public IPv4 address, or use IPv6),
   and that address isn't published.

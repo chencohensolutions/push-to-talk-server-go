@@ -93,7 +93,9 @@ bin/protoc --plugin=protoc-gen-go=bin/protoc-gen-go --go_out=. \
 and dispatches: no args serves, `setup` and `service` run before there is a config, `id` / `discovery` work from the
 config alone, the rest (`admincli.go`) are GraphQL clients of the running server's admin API. `serve.go` is startup,
 the `server` struct (config, users, enrollment, pairs, database, relay, discovery) and the routing table (`newMux`:
-`/query`, `/ws`, `/blob/`, `/rtc`); `middleware.go` has `identify`, `limitBody` and deadlines. The public schema (`graph/schema/*.graphql`, generated into
+`/query`, `/ws`, `/blob/`, `/rtc`); `middleware.go` has `identify`, `limitBody`, deadlines and the quiet connection log;
+`relaylistener.go` sorts the port's connections (TLS to the server, STUN to LiveKit's relay, anything else closed) and
+`rtc.go` passes `/rtc`, naming the relay at the address the phone used (docs/install.md, "LiveKit"). The public schema (`graph/schema/*.graphql`, generated into
 `graph/generated` and `graph/model`, resolvers in `graph/resolver/`) is on `:56400` with mTLS. The admin schema
 (`graph/admin/`, `admin.go`) is plain HTTP on a loopback-only address with a bearer token the server rewrites into
 `admin.token` on every start; admin operations never appear on `/query`. Generated files are gqlgen output (don't

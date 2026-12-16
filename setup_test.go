@@ -86,7 +86,8 @@ func TestSetupNewServer(t *testing.T) {
 		strings.Contains(string(yaml), "key_file") {
 		t.Fatalf("livekit.yaml: %s %v", yaml, err)
 	}
-	if ports, _ := serverPorts(config); len(ports) != 3 || !ports[1].Exact || ports[1].Port != 7882 {
+	if ports, _ := serverPorts(config); len(ports) != 4 || ports[1].Outside != 443 || ports[1].Port != 56400 ||
+		!ports[2].Exact || ports[2].Port != 7882 {
 		t.Fatalf("the ports mapped with LiveKit: %v", ports)
 	}
 	if _, err := tls.LoadX509KeyPair(config.TLSCert, config.TLSKey); err != nil {

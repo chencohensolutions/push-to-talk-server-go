@@ -30,12 +30,28 @@ const (
 type Port struct {
 	Proto Protocol
 	Port  uint16
+	// The outside port asked for, when it isn't Port: outside TCP 443 forwarded to the server's own port, for
+	// networks that let only the web's ports out (docs/discovery.md). 0 asks for Port.
+	Outside uint16
 	// Only the same number outside: when another machine holds it, the next ones aren't asked for. LiveKit's media
-	// ports need this, since LiveKit tells the phones its own port number.
+	// ports need this, since LiveKit tells the phones its own port number; so does outside 443.
 	Exact bool
 }
 
-func (p Port) String() string { return fmt.Sprintf("%s %d", p.Proto, p.Port) }
+// outside is the outside port asked for first.
+func (p Port) outside() uint16 {
+	if p.Outside != 0 {
+		return p.Outside
+	}
+	return p.Port
+}
+
+func (p Port) String() string {
+	if p.Outside != 0 && p.Outside != p.Port {
+		return fmt.Sprintf("%s %d (to %d)", p.Proto, p.Outside, p.Port)
+	}
+	return fmt.Sprintf("%s %d", p.Proto, p.Port)
+}
 
 // Gateway is a router that maps ports: a UPnP IGD service or a NAT-PMP router.
 type Gateway interface {
@@ -93,6 +109,24 @@ func (m *Mapper) Current() *Mapping {
 		return nil
 	}
 	return m.Of(m.Ports[0])
+}
+
+// URLs are the server's addresses on the internet through the mappings of its own TCP port (the first port's
+// number inside): the main one first, then the others asked for (outside 443).
+func (m *Mapper) URLs() []string {
+	if len(m.Ports) == 0 {
+		return nil
+	}
+	var out []string
+	for _, p := range m.Ports {
+		if p.Proto != TCP || p.Port != m.Ports[0].Port {
+			continue
+		}
+		if url := m.Of(p).URL(); url != "" {
+			out = append(out, url)
+		}
+	}
+	return out
 }
 
 // Of is the mapping of port, as last granted, or nil.
@@ -204,7 +238,7 @@ func (m *Mapper) mapAll(ctx context.Context, g Gateway) bool {
 			continue
 		}
 		mapped = true
-		m.report(mapping)
+		m.report(p, mapping)
 	}
 	return mapped
 }
@@ -227,7 +261,7 @@ func (m *Mapper) remove(gw Gateway) {
 func (m *Mapper) mapOn(ctx context.Context, g Gateway, p Port) (*Mapping, error) {
 	ask, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	external := p.Port
+	external := p.outside()
 	before := m.Of(p)
 	if before != nil {
 		external = before.ExternalPort
@@ -243,10 +277,10 @@ func (m *Mapper) mapOn(ctx context.Context, g Gateway, p Port) (*Mapping, error)
 	if err != nil {
 		return nil, err
 	}
-	if p.Exact && got != p.Port {
+	if p.Exact && got != p.outside() {
 		// NAT-PMP may grant another port than the one asked for.
 		g.Unmap(ask, p.Proto, p.Port, got)
-		return nil, fmt.Errorf("the router offered outside port %d, and %s needs %d", got, p, p.Port)
+		return nil, fmt.Errorf("the router offered outside port %d, and %s needs %d", got, p, p.outside())
 	}
 	ip, err := g.ExternalIP(ask)
 	if err != nil {
@@ -256,14 +290,8 @@ func (m *Mapper) mapOn(ctx context.Context, g Gateway, p Port) (*Mapping, error)
 		Private: !Public(ip)}, nil
 }
 
-// report keeps mapping, and logs it when it changed.
-func (m *Mapper) report(mapping *Mapping) {
-	port := Port{}
-	for _, p := range m.Ports {
-		if p.Proto == mapping.Proto && p.Port == mapping.InternalPort {
-			port = p
-		}
-	}
+// report keeps port's mapping, and logs it when it changed.
+func (m *Mapper) report(port Port, mapping *Mapping) {
 	before := m.Of(port)
 	m.set(port, mapping)
 	if before != nil && before.ExternalIP.Equal(mapping.ExternalIP) && before.ExternalPort == mapping.ExternalPort {
