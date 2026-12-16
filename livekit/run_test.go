@@ -9,11 +9,11 @@ import (
 )
 
 // With FAKE_LIVEKIT_LOG set, the test binary stands in for livekit-server: it notes LIVEKIT_KEYS and its arguments
-// in that file and runs until killed.
+// and its relay port (LIVEKIT_TURN_TLS_PORT) in that file and runs until killed.
 func TestMain(m *testing.M) {
 	if log := os.Getenv("FAKE_LIVEKIT_LOG"); log != "" {
 		f, _ := os.OpenFile(log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-		f.WriteString(os.Getenv("LIVEKIT_KEYS") + " " + strings.Join(os.Args[1:], " ") + "\n")
+		f.WriteString(os.Getenv("LIVEKIT_KEYS") + " turn=" + os.Getenv("LIVEKIT_TURN_TLS_PORT") + " " + strings.Join(os.Args[1:], " ") + "\n")
 		f.Close()
 		time.Sleep(time.Hour)
 		return
@@ -32,7 +32,7 @@ func TestRunRestarts(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	restart := make(chan struct{}, 1)
 	done := make(chan struct{})
-	go func() { Run(ctx, self, "livekit.yaml", keys, restart); close(done) }()
+	go func() { Run(ctx, self, "livekit.yaml", keys, RelayEnv(7883), restart); close(done) }()
 	starts := func(n int) []string {
 		deadline := time.Now().Add(10 * time.Second)
 		for time.Now().Before(deadline) {
@@ -45,7 +45,7 @@ func TestRunRestarts(t *testing.T) {
 		t.Fatalf("LiveKit wasn't started %d times", n)
 		return nil
 	}
-	if got := starts(1)[0]; got != "APIkey: "+keys.Secret+" --config livekit.yaml" {
+	if got := starts(1)[0]; got != "APIkey: "+keys.Secret+" turn=7883 --config livekit.yaml" {
 		t.Fatalf("LiveKit was started as %q", got)
 	}
 	restart <- struct{}{}

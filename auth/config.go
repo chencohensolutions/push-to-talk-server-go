@@ -26,6 +26,10 @@ type AppConfig struct {
 	// Ask the home router to forward Port to this machine (UPnP IGD or NAT-PMP), renewed while the server runs and
 	// removed when it stops (docs/discovery.md, "Opening the router"). On unless set to false.
 	PortMapping *bool `json:"port_mapping"`
+	// Also ask the router for outside TCP 443 forwarded to Port, and publish that address, so phones on networks
+	// that let only the web's ports out still reach the server (2026-12-16, hen; docs/discovery.md). On unless set
+	// to false; it needs port_mapping, or 443 forwarded by hand.
+	Port443 *bool `json:"port_443"`
 	// Serve the GraphQL playground page on "/" (for development). Off unless set.
 	Playground bool `json:"playground"`
 	// The users (default users.json), written by `ptt-server user add` and `user remove`.
@@ -111,6 +115,11 @@ type LiveKitConfig struct {
 	// The media ports LiveKit listens on, mapped on the router with the same number (defaults 7881 and 7882).
 	TCPPort int `json:"tcp_port,omitempty"`
 	UDPPort int `json:"udp_port,omitempty"`
+	// LiveKit's relay (TURN over TCP) for phones whose network blocks the media ports: on unless false. It is passed
+	// through ptt-server's own port (and outside 443), so it needs no port of its own on the router; LiveKit listens
+	// for it on TURNPort (default 7883), which ptt-server alone connects to (docs/install.md, "LiveKit").
+	Relay    *bool `json:"relay,omitempty"`
+	TURNPort int   `json:"turn_port,omitempty"`
 	// The most devices in one call's room (default 32). Each device in a video call receives every other camera, so
 	// the server's upload grows with the square of this; phones subscribe to a small layer for small tiles.
 	MaxCallDevices int `json:"max_call_devices,omitempty"`
@@ -124,6 +133,9 @@ type LiveKitConfig struct {
 	// 2026-11-25, hen: the talk buffer).
 	TalkBufferHours int `json:"talk_buffer_hours,omitempty"`
 }
+
+// RelayOn says whether LiveKit's relay is on (livekit.relay, default on).
+func (l LiveKitConfig) RelayOn() bool { return l.Relay == nil || *l.Relay }
 
 // KeepsCalls says whether the server keeps calls that someone records (livekit.keep_calls, default on).
 func (l LiveKitConfig) KeepsCalls() bool { return l.KeepCalls == nil || *l.KeepCalls }
@@ -188,6 +200,9 @@ func (c AppConfig) PushOn() bool { return c.FCM != nil && c.FCM.ServiceAccountFi
 
 // PortMappingOn says whether the server asks the router to forward its port: on unless "port_mapping": false.
 func (c AppConfig) PortMappingOn() bool { return c.PortMapping == nil || *c.PortMapping }
+
+// Port443On says whether the server asks the router for outside TCP 443 too: on unless "port_443": false.
+func (c AppConfig) Port443On() bool { return c.Port443 == nil || *c.Port443 }
 
 // UnusedKeys are the keys config.json has that the server no longer uses ("smtp"), to say so in the log.
 func (c AppConfig) UnusedKeys() []string {
@@ -258,6 +273,9 @@ func (c AppConfig) WithDefaults() AppConfig {
 		}
 		if l.UDPPort == 0 {
 			l.UDPPort = 7882
+		}
+		if l.TURNPort == 0 {
+			l.TURNPort = 7883
 		}
 		if l.MaxCallDevices == 0 {
 			l.MaxCallDevices = DefaultMaxCallDevices

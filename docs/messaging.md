@@ -373,8 +373,12 @@ LiveKit at once and skips the clip stream.
   on `/ws`.
   `LIVE_OFF` without LiveKit; `serverInfo.liveTalk` says whether it is there.
 - The phone points LiveKit's client at the server's own address with the path **`/rtc`**: ptt-server passes it to
-  LiveKit's signalling on loopback, for enrolled devices only (a certificate is required, as on `/ws`).
-- Audio goes to LiveKit's media ports, encrypted end to end with LiveKit's frame encryption and the talk keys the
+  LiveKit's signalling on loopback, for enrolled devices only (a certificate is required, as on `/ws`). With
+  LiveKit's relay on (docs/install.md, "LiveKit"), the WebSocket is passed message by message (`rtc.go`), so the join
+  and reconnect answers name the relay at the address that phone reached the server at
+  (`turn:<that address>?transport=tcp`, `livekit.RewriteICE`); everything else passes as LiveKit sent it.
+- Audio goes to LiveKit's media ports, or, when the phone's network blocks them, through the relay on the server's own
+  port (TURN over TCP), encrypted end to end with LiveKit's frame encryption and the talk keys the
   phones swap in encrypted messages; LiveKit sees room names and timing, never audio.
 - Taken out of a group, the user's devices are taken out of the group's room at once; unpairing (when the two share
   no group) and blocking take both out of their pair's room; a revoked device or a removed user is taken out of

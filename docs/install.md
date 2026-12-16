@@ -129,7 +129,7 @@ the server folder and name it in `config.json`:
 ## LiveKit
 
 The live talk path (phase 5b, docs/messaging.md "Live talk") runs a stock **livekit-server** beside ptt-server: one
-node, no Redis, no TURN. ptt-server signs the phones' room tokens after its own checks, passes LiveKit's signalling
+node, no Redis, and its own relay (TURN) only as below. ptt-server signs the phones' room tokens after its own checks, passes LiveKit's signalling
 through `/rtc` on its own port (so only enrolled devices reach it), takes cut-off devices out of rooms with LiveKit's
 room API, and runs livekit-server itself, starting it again when it exits. Without `"livekit"` in config.json the
 server runs as before and talk goes by the clip path only.
@@ -137,7 +137,7 @@ server runs as before and talk goes by the clip path only.
 - **config.json**: `"livekit": {}` turns it on with the defaults; setup writes it for a new server. Fields:
   `binary` (default: `livekit-server.exe` / `livekit-server` beside ptt-server when it is there; `"none"` runs
   nothing), `config_file` (`livekit.yaml`), `keys_file` (`livekit.keys`), `url` (`http://127.0.0.1:7880`),
-  `tcp_port` (7881), `udp_port` (7882), `keep_calls` (true: the server keeps a call's streams while someone in it
+  `tcp_port` (7881), `udp_port` (7882), `relay` (true; below) and `turn_port` (7883), `keep_calls` (true: the server keeps a call's streams while someone in it
   records it, encrypted end to end; docs/messaging.md, "Saved calls"; each kept call takes disk, about 1 GB per hour of a 4-person
   video call), `keep_call_days` (7: days a kept call is held after its recording starts, then the hourly sweep
   deletes it), `max_call_devices` (32: the most devices in one call; it was 8 until
@@ -165,6 +165,22 @@ server runs as before and talk goes by the clip path only.
   starts. LiveKit is a separate program (not a library in ptt-server) so that it upgrades this way, without a new
   ptt-server, and so that a crash in it doesn't take messaging down; the two meet only at LiveKit's room API and its
   tokens. To go back, run it with the old version number.
+- **The relay, for networks that block the media ports** (2026-12-16, hen): hotel, office and public Wi-Fi often
+  let only the web's ports out, so UDP 7882 and TCP 7881 never connect and live talk and calls fail. ptt-server starts
+  LiveKit with its relay (its TURN server) on, through LiveKit's own `LIVEKIT_TURN_*` variables (`livekit.RelayEnv`;
+  no change to `livekit.yaml`): TURN over plain TCP on port 7883 (`turn_port`). LiveKit's relay listens on every address,
+  but neither the router nor the firewall opens that port, and only ptt-server connects to it, on loopback. The
+  phones reach it through ptt-server's own port: a connection that opens with a STUN message instead of TLS is
+  passed to it (`relaylistener.go`), anything else that isn't TLS is closed, and at most 64 are passed at once.
+  `/rtc` tells each phone the relay is at the address it reached the server at (docs/messaging.md, "Live talk"), so
+  with the outside 443 address (docs/discovery.md) the whole app works on a network that lets only 443 out. A phone
+  tries the direct paths first and uses the relay only when they fail, so on other networks nothing changes; through
+  it, audio rides TCP, which stalls briefly when the network loses packets. The relay needs LiveKit's credentials,
+  which only a phone in a room has, and passes media only to LiveKit's own ports on this machine; the media inside
+  stays encrypted end to end. It is TURN over TCP, not TLS: a phone's WebRTC checks a TURN server's certificate
+  against the public authorities, which this server's own CA isn't, so a network that inspects traffic on 443 and
+  allows only real TLS still blocks it. `"relay": false` turns it off; with `"binary": "none"` (LiveKit started
+  some other way) it is off, since ptt-server can't pass LiveKit the variables.
 - **The router and firewall**: the server maps UDP 7882 and TCP 7881 with the same numbers outside (package
   `portmap`, `Exact`), since LiveKit tells the phones its own port numbers. On Windows, `ptt-server service install`
   (or `ptt-server service firewall`, the rules alone) adds the Windows Defender Firewall rule "Push-to-talk
@@ -225,13 +241,19 @@ so only the owner pushes to it.
 
 | Port | Who listens | Open to the internet |
 |---|---|---|
-| TCP 56400 (`port`) | ptt-server: GraphQL on `/query`, the WebSocket on `/ws`, `/blob`, and LiveKit's signalling passed through on `/rtc` | Yes: the server maps it on the router itself (docs/discovery.md), or forward it by hand |
+| TCP 56400 (`port`) | ptt-server: GraphQL on `/query`, the WebSocket on `/ws`, `/blob`, LiveKit's signalling passed through on `/rtc`, and LiveKit's relay (TURN over TCP) passed through | Yes: the server maps it on the router itself (docs/discovery.md), or forward it by hand |
+| TCP 443 outside (`port_443`) | the router forwards it to `port` above: the same server, for networks that let only the web's ports out | Yes: the server maps it, unless another machine at home holds 443; then forward another way or leave it |
 | TCP 127.0.0.1:8082 (`admin_addr`) | the admin API | No, loopback only |
 | outbound HTTPS | ptt-server to `oauth2.googleapis.com` and `fcm.googleapis.com`, with `fcm` set | Outbound only |
 | TCP 127.0.0.1:7880 (`livekit.url`) | LiveKit's signalling and room API | No, loopback only: phones reach it through `/rtc` |
 | UDP 7882, TCP 7881 | LiveKit's media | Yes, same number outside and inside (the server maps them with its own port) |
+| TCP 7883 (`livekit.turn_port`) | LiveKit's relay; ptt-server passes phones to it | No: phones reach it through `port` |
 
 56400 is next to Journal's 56398, so both servers can run on one PC.
+
+Bots scan open ports, 443 all day. So the log names a connection from an internet address, and a failed TLS
+handshake from one, at most once in ten minutes for each address (`middleware.go`, `quietLog`); addresses at home
+are always named.
 
 ## Versions
 

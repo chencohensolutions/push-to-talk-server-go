@@ -12,7 +12,7 @@ import (
 // the public IPv4 address (STUN) at port, then each global IPv6 address, then the LAN addresses
 // (for phones at home). A public IPv4 address works only when the router forwards
 // port to this machine; an IPv6 one needs only the firewall rule.
-func Own(publicURL, mapped, port string, publicIPv4 net.IP) []string {
+func Own(publicURL string, mapped []string, port string, publicIPv4 net.IP) []string {
 	var out []string
 	add := func(url string) {
 		if url != "" && !slices.Contains(out, url) {
@@ -20,7 +20,9 @@ func Own(publicURL, mapped, port string, publicIPv4 net.IP) []string {
 		}
 	}
 	add(strings.TrimSuffix(publicURL, "/"))
-	add(mapped)
+	for _, url := range mapped {
+		add(url)
+	}
 	if publicIPv4 != nil {
 		add(URLOf(publicIPv4, port))
 	}

@@ -103,7 +103,7 @@ func TestMapsRenewsAndRemovesOnStop(t *testing.T) {
 
 	cancel()
 	<-done
-	if _, unmapped := router.counts(); len(unmapped) != 1 || unmapped[0] != (Port{TCP, 40123, false}) {
+	if _, unmapped := router.counts(); len(unmapped) != 1 || unmapped[0] != (Port{Proto: TCP, Port: 40123}) {
 		t.Fatalf("unmapped on stop: %v", unmapped)
 	}
 	if _, unmapped := refusing.counts(); len(unmapped) != 0 {
@@ -177,7 +177,7 @@ func TestPublic(t *testing.T) {
 
 func TestTakesTheNextPortWhenAnotherMachineHasIt(t *testing.T) {
 	shortTimes(t)
-	router := &fakeGateway{kind: "UPnP", ip: net.IPv4(203, 0, 113, 7), taken: map[Port]bool{{TCP, 56400, false}: true, {TCP, 56401, false}: true}}
+	router := &fakeGateway{kind: "UPnP", ip: net.IPv4(203, 0, 113, 7), taken: map[Port]bool{{Proto: TCP, Port: 56400}: true, {Proto: TCP, Port: 56401}: true}}
 	m := &Mapper{Ports: []Port{serverPort}, Find: func(context.Context) []Gateway { return []Gateway{router} }}
 	run(t, m)
 	waitFor(t, "a mapping", func() bool { return m.Current() != nil })
@@ -237,7 +237,7 @@ func TestMapsTCPAndUDPTogether(t *testing.T) {
 func TestAnExactPortKeepsItsNumber(t *testing.T) {
 	shortTimes(t)
 	media := Port{Proto: UDP, Port: 7882, Exact: true}
-	taken := &fakeGateway{kind: "UPnP", ip: net.IPv4(203, 0, 113, 7), taken: map[Port]bool{{UDP, 7882, false}: true}}
+	taken := &fakeGateway{kind: "UPnP", ip: net.IPv4(203, 0, 113, 7), taken: map[Port]bool{{Proto: UDP, Port: 7882}: true}}
 	m := NewMapper("ptt-server", serverPort, media)
 	m.Find = func(context.Context) []Gateway { return []Gateway{taken} }
 	run(t, m)
@@ -255,7 +255,38 @@ func TestAnExactPortKeepsItsNumber(t *testing.T) {
 	if m2.Of(media) != nil {
 		t.Fatalf("kept a mapping to another port: %+v", m2.Of(media))
 	}
-	if _, unmapped := other.counts(); len(unmapped) == 0 || unmapped[0] != (Port{UDP, 40000, false}) {
+	if _, unmapped := other.counts(); len(unmapped) == 0 || unmapped[0] != (Port{Proto: UDP, Port: 40000}) {
 		t.Fatalf("the wrong port wasn't given back: %v", unmapped)
+	}
+}
+
+// Outside 443 forwarded to the server's own port (port_443): both of the server's addresses are given, the main one
+// first, and 443 is never moved to another number, since the web's port is the point of it.
+func TestOutside443ToTheServersPort(t *testing.T) {
+	shortTimes(t)
+	web := Port{Proto: TCP, Port: 56400, Outside: 443, Exact: true}
+	router := &fakeGateway{kind: "UPnP", ip: net.IPv4(203, 0, 113, 7)}
+	m := NewMapper("ptt-server", serverPort, web)
+	m.Find = func(context.Context) []Gateway { return []Gateway{router} }
+	run(t, m)
+	waitFor(t, "two mappings", func() bool { return len(m.All()) == 2 })
+	if got := m.URLs(); len(got) != 2 || got[0] != "https://203.0.113.7:56400" || got[1] != "https://203.0.113.7:443" {
+		t.Fatalf("urls: %v", got)
+	}
+	router.mu.Lock()
+	if router.mapped[Port{Proto: TCP, Port: 443}] != 56400 {
+		t.Errorf("the router forwards %v", router.mapped)
+	}
+	router.mu.Unlock()
+
+	// Another machine at home holds 443: the server's own port is still mapped, and 443 isn't moved to 444.
+	taken := &fakeGateway{kind: "UPnP", ip: net.IPv4(203, 0, 113, 7), taken: map[Port]bool{{Proto: TCP, Port: 443}: true}}
+	m = NewMapper("ptt-server", serverPort, web)
+	m.Find = func(context.Context) []Gateway { return []Gateway{taken} }
+	run(t, m)
+	waitFor(t, "the main mapping", func() bool { return m.Current() != nil })
+	waitFor(t, "a renewal", func() bool { n, _ := taken.counts(); return n >= 2 })
+	if got := m.URLs(); len(got) != 1 || got[0] != "https://203.0.113.7:56400" {
+		t.Fatalf("urls with 443 taken: %v", got)
 	}
 }

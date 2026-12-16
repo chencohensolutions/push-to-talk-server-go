@@ -21,9 +21,9 @@ type Publisher struct {
 	Port        string
 	// Asked for the public IPv4 address; nil asks no one (tests).
 	STUN []string
-	// The router's outside address forwarded to this server ("https://ip:port"), or ""; nil when the server doesn't
-	// map its port (portmap.Mapper).
-	Mapped func() string
+	// The router's outside addresses forwarded to this server ("https://ip:port": its own port, then outside 443),
+	// none while the router forwards none; nil when the server doesn't map its port (portmap.Mapper).
+	Mapped func() []string
 	// Kept is where the server was last seen to be, before this run (addresses.json); nil when unknown.
 	Kept []string
 	// Changed is told the addresses each time they differ from Kept (which they then become), and whether the server
@@ -49,9 +49,9 @@ func (p *Publisher) Addresses(ctx context.Context) []string {
 	return Own(p.PublicURL, p.mapped(), p.Port, ip)
 }
 
-func (p *Publisher) mapped() string {
+func (p *Publisher) mapped() []string {
 	if p.Mapped == nil {
-		return ""
+		return nil
 	}
 	return p.Mapped()
 }
