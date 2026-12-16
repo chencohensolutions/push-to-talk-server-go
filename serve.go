@@ -70,8 +70,12 @@ type server struct {
 	turnAddr string
 	// Saves calls (recordCall); nil without LiveKit.
 	recorder *recorder.Recorder
+	// The talk buffer's recorder; nil without LiveKit.
+	talkBuffers *recorder.TalkBuffers
 	// Follows the app's releases and pushes app_update to the phones; nil when app_releases is "none".
 	appReleases *apprelease.Watcher
+	// Follows main's test build (debug-latest) and pushes app_update when it changes; nil with appReleases.
+	testBuilds *apprelease.TestBuilds
 	// Sends the enrollment links (config.json "gmail"); nil when the server sends no mail or can't.
 	mail mail.Sender
 	// liveRestart restarts the livekit-server this server runs (restartLiveKit); nil when it runs none.
@@ -89,6 +93,23 @@ func (s *server) removedUser(user string) {
 	} else if n > 0 {
 		log.Printf("User %s removed: canceled its %d pending invites", user, n)
 	}
+}
+
+// deleteUser removes user name and everything the server keeps of them: the steps of the admin API's removeUser, for
+// deleteAccount (a user deleting their own account from the app).
+func (s *server) deleteUser(name string) error {
+	user, err := s.users.Remove(name)
+	if err != nil {
+		return err
+	}
+	revoked, err := s.enrollment.Registry.RevokeUser(user.Name, time.Now().UTC())
+	if err != nil {
+		return fmt.Errorf("user %s removed, but its devices couldn't be revoked: %w", user.Name, err)
+	}
+	s.relay.Revoked(user.Name)
+	s.removedUser(user.Name)
+	log.Printf("User %s deleted their account: removed, %d devices revoked", user.Name, revoked)
+	return nil
 }
 
 // restartLiveKit asks livekit.Run to start LiveKit again, and says whether this server runs it.
@@ -125,6 +146,7 @@ func serve(ctx context.Context, config auth.AppConfig, stopped func()) {
 		close(unmapped)
 	} else {
 		s.discovery = d.forPhones
+		d.tellPhones(config, s.relay.Push)
 		mapPorts(running, config, d, unmapped)
 		go d.publisher.Run(running)
 	}
@@ -132,6 +154,8 @@ func serve(ctx context.Context, config auth.AppConfig, stopped func()) {
 	if s.appReleases != nil {
 		log.Printf("App releases: followed hourly at github.com/%s; phones are pushed app_update for a new one", config.AppReleases)
 		go s.appReleases.Run(running)
+		log.Printf("Test builds: debug-latest followed every %v; phones are pushed app_update for a new one", apprelease.TestBuildEvery)
+		go s.testBuilds.Run(running)
 	}
 	if binary := liveKitBinary(config); binary != "" {
 		s.liveRestart = make(chan struct{}, 1)
@@ -146,6 +170,9 @@ func serve(ctx context.Context, config auth.AppConfig, stopped func()) {
 		<-running.Done()
 		if s.recorder != nil {
 			s.recorder.StopAll() // the saved calls' tracks are completed
+		}
+		if s.talkBuffers != nil {
+			s.talkBuffers.StopAll()
 		}
 		stop() // a second Ctrl+C now ends the process the usual way
 		log.Printf("Stopping: removing the port mapping (Ctrl+C again to stop now)")
@@ -207,8 +234,17 @@ func openServer(config auth.AppConfig) (*server, error) {
 	}
 	s.relay.Blobs = blobStore
 	s.relay.BlobTTL = time.Duration(config.BlobDays) * 24 * time.Hour
+	s.relay.MediaTTL = time.Duration(max(config.MediaDays, 0)) * 24 * time.Hour
+	blobStore.MaxFile = config.MaxBlobMB << 20
+	blobStore.MinFree = max(config.MinFreeGB, 0) << 30
+	blobStore.MaxTotal = max(config.MediaTotalGB, 0) << 30
 	if config.LiveKitOn() {
 		s.relay.CallTTL = time.Duration(config.LiveKit.KeepCallDays) * 24 * time.Hour
+		hours := config.LiveKit.TalkBufferHours
+		if hours <= 0 {
+			hours = auth.DefaultTalkBufferHours
+		}
+		s.relay.TalkBufferTTL = time.Duration(hours) * time.Hour
 	}
 	var sender push.Sender
 	if config.PushOn() {
@@ -244,6 +280,9 @@ func openServer(config auth.AppConfig) (*server, error) {
 		if s.recorder != nil {
 			s.recorder.Changed = recordingShown(s.relay.Live)
 		}
+		// The talk buffer (2026-11-25, hen): the recorder in each talk room keeps pushes for members not in it.
+		s.talkBuffers = &recorder.TalkBuffers{Keys: keys, URL: config.LiveKit.URL, Blobs: s.relay.Blobs, Tell: s.relay.TellBuffered}
+		log.Printf("Talk buffer: pushes kept for members away from the talk room, %d h at most", int(s.relay.TalkBufferTTL.Hours()))
 		// The relay needs LiveKit started with RelayEnv, so only a LiveKit that ptt-server runs has it.
 		if config.LiveKit.RelayOn() && config.LiveKit.Binary != "none" {
 			s.turnAddr = net.JoinHostPort("127.0.0.1", strconv.Itoa(config.LiveKit.TURNPort))
@@ -265,6 +304,7 @@ func openServer(config auth.AppConfig) (*server, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to open the app release: %w", err)
 		}
+		s.testBuilds = &apprelease.TestBuilds{Repo: config.AppReleases, Announce: func(string) int { return pusher.TestBuild() }}
 	}
 	if config.MailOn() {
 		gmail, err := mail.NewGmail(*config.Gmail)
@@ -284,6 +324,7 @@ func openServer(config auth.AppConfig) (*server, error) {
 			return nil, fmt.Errorf("failed to open the invites: %w", err)
 		}
 		s.invites = invite.NewService(invites, users, enrollment, book, time.Now)
+		s.invites.SignInMail = s.mailSignIn
 	}
 	return s, nil
 }
@@ -368,8 +409,10 @@ func (s *server) newMux() *http.ServeMux {
 
 func (s *server) newGraphQLServer() *handler.Server {
 	srv := handler.New(generated.NewExecutableSchema(generated.Config{
-		Resolvers: &resolver.Resolver{Enrollment: s.enrollment, Users: s.users, Relay: s.relay, Invites: s.invites, Now: time.Now, LiveKeys: s.liveKeys, Recorder: s.recorder,
+		Resolvers: &resolver.Resolver{Enrollment: s.enrollment, Users: s.users, Relay: s.relay, Invites: s.invites, Now: time.Now, LiveKeys: s.liveKeys, Recorder: s.recorder, TalkBuffers: s.talkBuffers,
 			AppReleases: s.appReleases,
+			DeleteUser:  s.deleteUser,
+			IsAdmin:     s.config.IsAdmin,
 			Version:     version.String(),
 			Discovery: func() *model.ServerDiscovery {
 				if s.discovery == nil {

@@ -54,8 +54,11 @@ uses one up and the server would otherwise rewrite the whole registry on every f
   (`prekey` is null when none is left) and one one-time Kyber prekey (the last-resort one, `lastResort: true`, when
   none is left), lowest id first. Allowed for the caller's own user (its other devices), a contact neither blocked,
   or with a pairing token of `user` (5 fetches per token); `NOT_PAIRED`, `BLOCKED` or `UNKNOWN_USER` otherwise.
-- **`replaceIdentityKey(identityKey)`**: after every phone of a user was lost and enrolled again. Refused
-  `OTHER_DEVICES_ACTIVE` while another device of the user still has keys (revoke the old phones first). It drops the
+- **`replaceIdentityKey(identityKey)`**: after every phone of a user was lost (or reinstalled) and enrolled again.
+  It revokes the user's other devices that still have keys, as `revokeMyDevice` does: they hold keys under the old
+  identity key. (Until 2026-12-04 it was refused `OTHER_DEVICES_ACTIVE` until an admin revoked them, which left a
+  reinstalled phone stuck: uninstalling tells the server nothing. Any device of the user may already revoke the
+  others, so this gives nothing new away.) It drops the
   keys stored for the user's devices (they were signed by the old key) and sends each contact's devices an
   `IDENTITY_KEY_CHANGED` envelope whose `ciphertext` is the raw bytes of the new 33-byte key (not encrypted: it is
   public); their apps show "security key changed".
@@ -83,8 +86,15 @@ Who may reach whom is in `pairs.json` (`pairs_file`; package `contacts`, written
   token up, takes it out of the envelopes, and records a pairing waiting in `pending`.
 - **`confirmPair(user)`** → `WAITING` or `PAIRED`: each side confirms once its phone checked the other (the secret,
   the names). It needs a pairing waiting between the two from the last 7 days (`NO_PAIRING` otherwise, so nobody pairs
-  without a QR code). When both confirmed, the pair is recorded and every device of both gets a `PAIRED` envelope
+  without a token: a QR code, an invite or a request by email). When both confirmed, the pair is recorded and every device of both gets a `PAIRED` envelope
   naming the other in `sender_user`.
+- **By email** (2026-12-06, hen: one door to add someone): **`userByEmail(email)`** → `{ user displayName paired }`
+  or null (nobody has it, or it is the caller's own), any case, at most 30 lookups a minute per user
+  (`RATE_LIMITED`). **`requestPair(user)`** → `{ token expiresAt }`: a pairing token of `user` made for the caller,
+  used exactly as one from their QR code (bundles, the pair request, `confirmPair`), but only by the caller's
+  pair request; counted against the caller (10 waiting at once, `RATE_LIMITED`), so requests never hold back the
+  user's own codes; `UNKNOWN_USER` for nobody or oneself, `BLOCKED` either way. The request carries no secret of the
+  user's phone, so their phone asks them (Add or Ignore) before it confirms.
 - **`unpair(user)`**: removes the pair and any pairing waiting; a new QR code is needed to pair again.
 - **`block(user)` / `unblock(user)`**: a block refuses everything between the two, both ways: Sends (`BLOCKED`), prekey
   bundles, pair requests with a token, `confirmPair`. The pair itself is kept, so `unblock` brings it back.
@@ -112,15 +122,18 @@ A phone gives its sender key only to members the owner's devices named, so a mem
 alone gets copies of group messages it can't open: no reader is added that way (the app's tests check that side).
 
 - `groups` lists the caller's groups (member or invited). `createGroup` makes one with the caller as owner and only
-  member (at most 200 owned). `inviteToGroup(group, user)`: the owner only (`NOT_OWNER`), and only a contact
-  (`NOT_PAIRED`, `BLOCKED`); at most 50 members and invited (`GROUP_FULL`). `acceptGroupInvite` makes an invited user a
+  member (at most 200 owned). `inviteToGroup(group, user)`: the owner only (`NOT_OWNER`), anyone on the server
+  (`UNKNOWN_USER`, `BLOCKED`; only contacts until 2026-12-06, when hen asked that groups take anyone); at most 50 members and invited (`GROUP_FULL`). `acceptGroupInvite` makes an invited user a
   member (`NOT_INVITED` otherwise). `leaveGroup` leaves or declines; the owner can't (`OWNER_CANT_LEAVE`) and deletes
   the group with `deleteGroup` instead. `removeFromGroup(group, user)` is the owner taking a member or invited user
   out. A group the caller isn't in is `NO_GROUP`, so ids can't be probed.
 - After every change the devices of everyone concerned (members, invited, and whoever just left or was taken out)
   get a `GROUP_CHANGED` envelope made by the server, with `group` set and no ciphertext; the phone fetches `groups`.
 - Members (accepted, not only invited) may fetch each other's `prekeyBundles` and send to each other pairwise without
-  being paired: that is how sender keys are handed out. Blocks still apply. Taken out, that ends at once.
+  being paired: that is how sender keys are handed out. The owner and someone invited to its group may too, until
+  they answer (the owner's phone sends its signed invitation end to end to one who may not be a contact); other
+  members reach them only once they joined. Blocks still apply. Taken out, that ends at once. They still
+  pair by a QR code or an invite like anyone else (the third Send rule under /ws).
 - **A group Send** (`Send.group`) holds one `SENDER_KEY_MESSAGE` envelope with no recipient, encrypted once. The
   server copies it to every active device of every member but the sending device, leaving out members who blocked
   the sender or whom it blocked, with `Envelope.group` set. `Send.group_devices` must name exactly those devices (the
@@ -143,7 +156,7 @@ without one, `403` for a certificate outside the registry. Every message is bina
 | `Envelope` | server → device | `id sender_user sender_device recipient_user recipient_device type ciphertext server_timestamp` |
 | `Ack { ids }` | device → server | the envelopes are stored on the phone; the server deletes them from the queue |
 | `Send { client_id envelopes push_kind }` | device → server | one message, one envelope per device; `push_kind` is the wake-up it is worth ("Push" below) |
-| `SendResult { client_id status envelope_ids devices detail }` | server → device | `ACCEPTED`, or why not |
+| `SendResult { client_id status envelope_ids devices detail server_timestamp }` | server → device | `ACCEPTED`, or why not; with `ACCEPTED`, the `server_timestamp` its envelopes got (2026-12-07: the sender files its own message there, so every phone orders a chat the same, and learns how far its clock is from the server's) |
 | `Ping { id }` / `Pong { id }` | either way | answered with the same id |
 | `QueueEmpty` | server → device | everything queued at connect was sent; what follows is live |
 | `Presence { user online last_seen }` | server → device | a contact came online or went offline ("Presence" below) |
@@ -160,6 +173,9 @@ the server makes, `IDENTITY_KEY_CHANGED` and `PAIRED`.
 2. Each ciphertext is at most 256 KB (`TOO_LARGE`); a frame is at most 4 MB, or the server closes the connection.
 3. The other user exists (`UNKNOWN_USER`), neither blocked the other (`BLOCKED`), and they are paired, or every
    envelope for that user carries the same unused pairing token of that user, or they share a group (`NOT_PAIRED`).
+   When any envelope for that user carries a token, the token rule applies even to members of a shared group, so a
+   pair request between them uses the token up and records the pairing (2026-12-04: it used to pass as a member's
+   Send, and the `confirmPair` after it got `NO_PAIRING`).
    A call invite (`push_kind` `PUSH_CALL`) goes only to a contact: 2026-11-22 (hen), group members who aren't
    contacts call each other in the group.
 4. The envelopes cover **exactly** the active devices of the recipient and the sender's other active devices, so all
@@ -169,6 +185,11 @@ the server makes, `IDENTITY_KEY_CHANGED` and `PAIRED`.
    sessions with gone ones, and sends again.
 5. Every recipient device's queue has room (`QUEUE_FULL`: 10000 envelopes or 256 MB). Then all envelopes are queued
    in one transaction, or none.
+
+**Ephemeral Sends** (`ephemeral: true`, 2026-11-23, hen: live typing sends a draft as it is written) pass the same
+checks, but their envelopes go only to the recipient devices with `/ws` open now, behind what those connections are
+sent already: they are never queued (rule 5 doesn't apply), never pushed, and a device that isn't connected, or whose
+live queue is full, misses them. A pair request (an envelope with a routing token) is never ephemeral.
 
 The server fills in `id` (32 hex digits), `sender_user`, `sender_device` (from the certificate) and
 `server_timestamp`, removes `routing_token` and `recipient_registration_id`, and answers `ACCEPTED` with the ids in
@@ -188,13 +209,15 @@ revoked or expired otherwise.
 ## Push (FCM)
 
 From phase 3 a phone holds no socket in the background: a data-only FCM message wakes it, it connects to `/ws` and
-takes its queue. The push carries **only the kind of wake-up**: no ids, no names, no sizes, no content. The server
+takes its queue. The push carries **only the kind of wake-up and where the server is**, sealed: no ids, no names, no
+sizes, no content. The server
 sends it through FCM's HTTP v1 API with a service account (`fcm` in config.json, docs/install.md); without one the
 server runs with no push, says so once in the log, and `serverInfo.push` is false.
 
-**Registering.** `registerPush(token, notificationsEnabled)` → `true` stores the calling device's FCM registration
-token and whether it shows notifications in the device registry (`fcm_token`, `notifications_enabled` in
-`devices.json`; a renewed certificate keeps them). A phone calls it after enrolling, whenever FCM gives it a new
+**Registering.** `registerPush(token, notificationsEnabled, testBuild)` → `true` stores the calling device's FCM
+registration token, whether it shows notifications, and whether the app is a test (debug) build in the device registry
+(`fcm_token`, `notifications_enabled`, `test_build` in `devices.json`; a renewed certificate keeps them). Only test
+builds are pushed for main's new test build (docs/install.md, "Test builds"). A phone calls it after enrolling, whenever FCM gives it a new
 token, and whenever notifications are turned on or off (by the user, or the system's permission). A null or empty
 token removes the registration. A token another device had is taken from it (a reinstalled app on the same phone).
 `INVALID_TOKEN` for a token over 4096 characters, or with spaces or control characters. `me.pushRegistered` and
@@ -211,12 +234,25 @@ remove`) clears its token at once, and a token FCM answers as gone (`404` / `UNR
 | `PUSH_MESSAGE` | `message` | `sync` |
 | `PUSH_NONE` | nothing | nothing |
 | `PUSH_TALK`, `PUSH_CALL` (phases 5a and 5b) | `talk`, `call` | `sync` |
+| `PUSH_WARM` (2026-11-24) | `warm` | `sync` |
+| `PUSH_MEDIA` (2026-11-28) | `media` | `sync` |
+
+`Send.push_user` (2026-11-28) narrows the push: when set, only that user's devices get the kind above, and every
+other recipient gets no push (their envelope is still queued). A phone asking a group for the original of something
+a member shared wakes only that member. `PUSH_MEDIA` is someone asking a phone for the original of a picture, video
+or file it shared (the sender's phone keeps the only copy and uploads it on request, "Blobs" below). It is high
+priority whether notifications are on or off, since the phone must start the upload at once (the upload shows a
+notification), and kept a day.
 
 The server can't read the ciphertext, so the sending phone says what it is: `PUSH_MESSAGE` for a message the
 recipient is notified of (text, a voice message, a message in a chat that isn't muted), `PUSH_SYNC` for what must
 reach a sleeping phone but shows nothing (delivery and read receipts, contact and group changes, a muted chat, key
 messages, the PAIRED and pair-request flow), and `PUSH_NONE` for what is stale by the time a phone wakes up
-(typing). A Send that leaves it unset is `sync`. The envelopes the server makes (`PAIRED`, `IDENTITY_KEY_CHANGED`)
+(typing). `PUSH_WARM` (2026-11-24, hen) is the end-to-end "ready" a phone sends when its user opens a chat: the
+other phone joins that chat's talk room quietly, showing nothing, so a push that follows starts at once; it is high
+priority where notifications are on and kept 60 seconds, less urgent than `talk` and `call` in the debounce. Android
+may demote high-priority pushes that end in no notification (the app logs the priority each one arrived at). A Send
+that leaves it unset is `sync`. The envelopes the server makes (`PAIRED`, `IDENTITY_KEY_CHANGED`)
 push `sync`; Presence frames are never queued and never push.
 
 **What FCM gets.** One message per device:
@@ -224,7 +260,7 @@ push `sync`; Presence frames are never queued and never push.
 ```json
 { "message": {
     "token": "<the device's FCM token>",
-    "data": { "kind": "message" },
+    "data": { "kind": "message", "where": "<base64 of the sealed record>" },
     "android": { "priority": "HIGH", "collapse_key": "message" } } }
 ```
 
@@ -235,11 +271,21 @@ push `sync`; Presence frames are never queued and never push.
 | `talk` | `HIGH` (notifications on), `NORMAL` otherwise | `30s` | `talk` |
 | `call` | `HIGH` (notifications on), `NORMAL` otherwise | `30s` | `call` |
 | `app_update` | `NORMAL` | `604800s` (a week) | `app_update` |
+| `moved` | `NORMAL` | `604800s` (a week) | `moved` |
 
 `app_update` comes from no Send: the server sends it to every device with a token, connected or not, when it sees a
-new release of the app (docs/install.md, "App updates"). The phone then reads `appRelease` and offers the update.
+new release of the app (docs/install.md, "App updates"). The phone then reads `appRelease` and offers the update. It is
+also sent, kept a day, to only the test-build devices when main's test build (`debug-latest`) changes.
 
-`data.kind` is the only key in `data`, so the app reads it in `onMessageReceived` and connects. FCM lowers the
+`moved` (2026-12-08, hen) comes from no Send either: the server sends it to every device with a token, connected or
+not, when its address changed (docs/discovery.md, "Telling the phones"), so a phone finds it at once instead of
+after its next DHT lookup.
+
+`data.where` (2026-12-08) is where the server is now: the same sealed record it publishes in the DHT
+(docs/discovery.md), in standard base64, sealed again for each push. Only who knows the server's fingerprint (its
+phones) can open it, so FCM sees no address. A phone that opens it keeps the addresses first among the ones it tries.
+
+The app reads `data.kind` in `onMessageReceived` and connects. FCM lowers the
 priority of an app whose high-priority pushes don't end in a notification, which is why the server sends `HIGH` only
 to devices that said they show notifications, and only for kinds that show something; the app still checks
 `RemoteMessage.getPriority()`.
@@ -267,6 +313,19 @@ A small "who is connected" signal, only between contacts (paired, neither blocke
   works both ways: a user who hides theirs is shown to everyone as offline with no `lastSeen`, gets no Presence
   frames, and sees every contact the same way.
 
+### Can hear (2026-11-25, hen: "who can hear you")
+
+While online, a user may also show whether they can hear a push now. Their phone sends **`HearState {hear}`** on
+`/ws` when it changes: `HEAR_OK` (talk plays out loud), `HEAR_SILENT` (ringer silent or vibrate, or the talk or media
+volume at 0: pushes are saved for later), `HEAR_DND` (Do Not Disturb), `HEAR_IN_CALL` (a phone call). The server keeps
+the latest word from any of the user's devices, in memory only, forgets it when their last device disconnects, and
+sends a `Presence` frame with `hear` to their contacts when it changed (under the same rules as presence). The
+`presence` query answers it as `hear` (`OK`, `SILENT`, `DND`, `IN_CALL`; null when not said, offline or hidden).
+**`setHearVisible(visible)`** (`hear_hidden` in `users.json`; `me.hearVisible`; shown unless set) hides it from
+contacts; unlike presence it hides one way only. The server only passes the word on: what a phone does with it
+(badges, the chips while pushing) and whether a push was heard (an end-to-end message between the phones) are the
+app's.
+
 ## Talk
 
 Phase 5a, the clip path (2026-11-22). The server referees each conversation's floor and keeps each burst's clip; the
@@ -277,6 +336,12 @@ audio is AES-256-GCM made by the talker's phone with a key that goes end to end 
   2026-11-22, hen, a fellow group member who isn't a contact is reached in the group) or a group (a member).
   `burst_id` is 32 lowercase hex digits made by the phone; it is the clip's id too. The answer is a `TalkState`: `GRANTED`, `BUSY` (with who holds the floor) or `REFUSED` (`refusal` is
   `NOT_PAIRED`, `BLOCKED`, `NOT_MEMBER`, `UNKNOWN_USER` or `INVALID`). The same TalkStart again is GRANTED again.
+  **`urgent`** (2026-11-25, hen: "urgent push") marks the push urgent: the server passes it on in `STARTED` and does
+  nothing else with it; the listener's phone decides whether it plays through Do Not Disturb (its own setting per
+  contact).
+- Each talker has a floor of their own, so everyone may talk at once, one to one (2026-11-25, hen: "both parties to
+  be able to transmit simultaneously") and in a group (the same day: no "Waiting for" anywhere): `BUSY` means only
+  that the same user's other burst is still going.
 - Every other active device of the conversation (the other user's, the talker's own other devices; in a group every
   member's but those blocked either way) gets **`STARTED`**, live only. `peer` is the conversation as that device sees
   it. A device answers with a **`TalkAck`** when it will play the burst. A device without `/ws` gets a `talk` push at
@@ -284,7 +349,9 @@ audio is AES-256-GCM made by the talker's phone with a key that goes end to end 
   dead without the server knowing yet).
 - **`ClipSegment`** `{burst_id, index, last, ciphertext}` from the talker, in order from 0 with no gaps, 1 byte to
   64 KB each (a burst may carry video too: push-to-video; a clip is at most 8 MB): the server appends it to the clip and forwards it to the conversation's connected devices. A segment
-  out of order, too large, or from anyone but the talker is answered `REFUSED` (`INVALID`).
+  out of order, too large, or from anyone but the talker is answered `REFUSED` (`INVALID`); one from the talker
+  that the clip can't take (out of order, too large) also ends the burst at once, `ENDED` with `DROPPED`, so the
+  floor isn't held until the 60 s limit (2026-11-23, hen).
 - **`TalkEnd`**, the last segment, 60 seconds, or the talker's connection dropping for 3 seconds ends the floor:
   every device of the conversation, the talker's too, gets **`ENDED`** with `RELEASED`, `TIMEOUT` or `DROPPED`. After
   a TalkEnd the clip waits up to 10 seconds for its last segment.
@@ -301,7 +368,9 @@ LiveKit at once and skips the clip stream.
 
 - **`talkToken(peer | group)`** signs a LiveKit token for the calling device after the same checks as talking there
   (`NOT_PAIRED`, `BLOCKED`, `NOT_MEMBER`, `UNKNOWN_USER`, `INVALID`), for 10 minutes, for that room only, as identity
-  `user.device`: join, publish the microphone, subscribe; no data messages (floor control stays on `/ws`).
+  `user.device`: join, publish the microphone, subscribe, and send the room's data messages (a talker's sealed
+  "still pushing" beat, a call's face hints; refused until 2026-11-27, so LiveKit dropped them). Floor control stays
+  on `/ws`.
   `LIVE_OFF` without LiveKit; `serverInfo.liveTalk` says whether it is there.
 - The phone points LiveKit's client at the server's own address with the path **`/rtc`**: ptt-server passes it to
   LiveKit's signalling on loopback, for enrolled devices only (a certificate is required, as on `/ws`). With
@@ -380,7 +449,23 @@ can be played only by the people who were in it.
 
 Clips, voice messages and attachments are files of ciphertext in the blobs folder (`blob_dir`, default `blobs`; package
 `blobs`), each `<id>.blob` beside `<id>.json` (who made it, for which conversation, its size, whether complete). They
-are deleted `blob_days` (default 30) after they were made, by the hourly sweep. `/blob/<id>`, over mTLS, enrolled
+are deleted `blob_days` (default 30) after they were made, by the hourly sweep. Shared pictures, videos and files
+(2026-11-28, hen) use them too: the sender's phone uploads a preview at once and keeps the original, uploading it
+only when someone asks (a `PUSH_MEDIA` Send). Shared media uploaded with `?keep=media` (its previews and original) is kept, encrypted, forever
+by default (`media_days` -1; 2026-11-28, hen: "don't use the 1 year, keep forever everything"; a number of days
+deletes it that long after it was uploaded), so whoever asks again, or the rest of a group, gets it without waking the
+sender's phone. Everything in the blobs folder may take `media_total_gb` (default 1024, -1 no bound; hen: "limit the
+whole server cache data to 1tb"): a new file that wouldn't fit deletes the files fetched longest ago first (hen:
+"media will get deleted by the oldest fetch request"; each file's last GET is noted at most hourly, `read_at`; never
+fetched: when it was made), never a saved call's tracks or a talk buffer, nor a file being uploaded, nor an only
+copy (507 if that isn't enough), and the sweep keeps to it. **The only copy** (2026-11-30, hen: media kept on the
+server, managed from the phone): a file uploaded with `?only=true` (on any PUT of its maker's) is one its maker's
+phone keeps no copy of (an item shared into Talk that Talk can't read again later, uploaded at once and its
+temporary copy deleted); neither making room nor `media_days` deletes it, only its maker. **`myFiles`** lists the
+caller's own complete files, the biggest first (id, size, when made and last opened, its conversations, `media`,
+`only`), for the phone's Settings › Storage › On the server; the phone deletes one with DELETE. A file whose upload stopped unfinished is deleted 48 hours after
+its last byte. A data file with no meta beside it (a delete that removed only the meta, as Windows refuses to
+remove a file a reader still has open) is deleted by the sweep once it is an hour old (`ExpireOrphans`). `/blob/<id>`, over mTLS, enrolled
 devices only:
 
 - **GET** by the maker, the other user of its one-to-one conversation, or a member of its group now (blocks apply);
@@ -389,10 +474,27 @@ devices only:
   as they arrive, until its last one, so a late or woken phone plays from the start and catches up. `Blob-Offset`
   (the size the server has) and `Blob-Complete` are answered.
 - **HEAD**: the same headers, so a broken upload can go on.
-- **PUT** a file (a voice message, an attachment, up to 100 MB) for `?peer=<user>` or `?group=<id>` (the same rule as
-  talking there; 403 otherwise). The first PUT gives `Blob-Total`; each PUT's `Blob-Offset` says where its bytes go
-  and must be the size the server has (409 with the right `Blob-Offset` otherwise). It is complete when it has
-  `Blob-Total` bytes. Only its maker writes it.
+- **PUT** a file (a voice message, an attachment, a shared preview or original, up to `max_blob_mb`, default 20 GB)
+  for `?peer=<user>` or `?group=<id>` (the same rule as talking there; 403 otherwise), `&keep=media` for shared
+  media (kept as above), `&only=true` for the only copy (above). The first PUT gives `Blob-Total`; each PUT's `Blob-Offset` says where its bytes go and must be the size
+  the server has (409 with the right `Blob-Offset` otherwise). It is complete when it has `Blob-Total` bytes. Only its
+  maker writes it. An upload that would leave less than `min_free_gb` (default 10 GB) free on the blobs folder's disk
+  is refused `507` (an open file's PUT too, once the disk is that full), so kept originals never fill the server's
+  disk; the phone says the server is full.
+- **An open file** (2026-11-28): a video's preview is uploaded while the phone encodes it, so its size isn't known.
+  The first PUT gives `Blob-Open: true` instead of `Blob-Total`, and the PUT with `Blob-Last: true` completes it (its
+  `Blob-Total` is then its size). GET and HEAD answer `Blob-Open: true` while it grows. A plain GET is 409 until it
+  is complete; `GET ?follow=1` sends what is there and then each piece as it arrives, until it completes or 60
+  seconds pass with nothing new (the reader asks again from where it got to, with `Range`). `?follow=1` works on a
+  file with a `Blob-Total` too.
+- **POST `?peer=<user>` or `?group=<id>`** (2026-11-28, hen: "share images between groups without doubling the
+  storage"): its maker shares a complete file to another conversation too, under the same rules as an upload there
+  (a contact, not blocked; a group they are in); 204. It is then read in each (the meta's `shares`, at most 64), and
+  its keeping time starts again. 404 for anyone else or a file that isn't complete, 403 when the conversation isn't
+  allowed.
+- **DELETE**: its maker deletes a file (a shared item deleted for everyone, an upload given up); 204, or 404 for
+  anyone else. With `?peer=` or `?group=` only from that conversation: the file is deleted when no conversation is
+  left.
 
 ## The queue
 
@@ -403,8 +505,74 @@ database runs in WAL mode; the server writes the log back into `ptt.db` when it 
 
 ## What the server sees
 
-Who is paired with whom and who blocked whom, who sends to whom and when, how big each envelope is, the type of each
+Who is paired with whom and who blocked whom, who sends to whom and when, how big each envelope is (and each shared
+picture's preview and original, and who asked whom for an original), the type of each
 (a pair request is told apart by its token), the push kind the sender chose (message, sync, none), the public keys,
 each device's FCM token, when each user is connected, and the IP addresses. Google sees that a device was woken, when,
 and the kind (`message` or `sync`), nothing else. Never the content: text, receipts, typing, sync messages and key
 messages are all ciphertext of the same kinds.
+
+## Talk buffer: the server buffer for pushes (2026-11-25, hen: "server buffer", "send each push once")
+
+A push goes out once, into the chat's talk room. Whoever isn't in the room gets it from the server's buffer, so the
+phone never uploads a second copy.
+
+**Sending.** Nobody waits to send, and there is no "Waiting for …" anywhere: in a one-to-one chat and in a group,
+every talker has a floor of their own (a group no longer has one floor for all). A press unmutes the microphone track
+(and, for video, the camera track) already published, muted, in the room. A press the room can't take yet (the
+phone isn't in the room, as with a hardware button or the floating window right after it opens) waits for the room,
+shown on the phone as connecting, and goes live when the room has it; what is said before isn't sent, and a room
+that can't be reached or is lost ends the press (2026-11-27, hen: "livekit only"). The phone asks for the floor only
+once its voice is live in the room. It uploads no clip by default; the older clip upload stays as a setting, "Send
+through the server when they're away" (off), for a server without the buffer.
+
+**The recorder in the room.** ptt-server's recorder (package recorder, as for saved calls) joins a chat's talk room as
+a hidden participant right after the first phone joins it (on its talk token), so it is there before any press. It
+subscribes every talker's microphone and camera (the best video layer) and sends nothing.
+
+**What it buffers.** For each push (a talker's track from unmute to mute), while any of the chat's members isn't in
+the room with that track subscribed (the other user of a one-to-one chat; in a group, each member), the recorder
+writes the push's frames, still encrypted end to end with the talker's room key (which the server never has), into a
+growing blob of kind TalkBuffer, in the saved calls' track record format (microseconds since the push began, a key
+frame flag, the frame). When nobody is missing, nothing is written. The blob's readers are the members who weren't in
+the room (the relay's rules apply: pairing, blocks, group membership).
+
+**Telling the absent.** Each of those members' devices gets a BufferedTalk frame on /ws (proto/ptt.proto: blob id,
+the push's burst id, the talker's user.device, the chat (peer or group), audio and/or video, when it began) and, when
+not connected, a talk push (the existing kinds), so a sleeping phone wakes for it. The frame is not queued, so a
+device is told again each time it connects to /ws: one BufferedTalk per buffer kept for its user that the user hasn't
+read to its end, oldest first (`Relay.TellUnread`; 2026-11-30: a phone whose app was stopped, or that the push woke
+only after the frame had gone, was never told, and the push never showed). The burst id is kept in the blob's meta
+(`burst`) when it is first told, so a later frame carries it too.
+
+**Telling the talker** (2026-12-01, hen: "i want to see it in chat also, not just him, and i want to be able to delete
+it"). Each active device of the talker gets a TalkKept frame (blob id, burst id, the chat as the talker sees it, audio
+or video, when it began), live only, and again on connecting for each of the user's own buffers still kept
+(`Blobs.TalkBuffersOf`). A video push makes two buffers (audio and video), so two frames. The phone shows its own push
+as a bubble and takes it back with `deleteTalkBuffer`.
+The recorder starts a buffer at the push's first packet, before the talker's phone asks for the floor (it unmutes in the
+room first), so the burst isn't known yet: the readers are told at once (their phones match the newest push), and the
+talker is told, and the buffer's `burst` noted, as soon as it holds the floor (up to 6 s; none then: not told).
+
+**Keeping.** The buffer goes when every reader has read it to its end, or after livekit.talk_buffer_hours (default
+24). It is not the kept-in-chat copy: each phone keeps a push in its chat (Keep voice / Keep video) from what it played
+(the sender from what it sent); never a second upload.
+
+**Playing.** The phone reads /blob/<id> as it grows, decrypts each frame with the talker's key (the talk key ring sent
+end to end when it joined; the saved calls' decryption), and plays it through Opus and the video decoders with the
+usual catch-up until live. If the same push is also heard live in the room, it plays once: whichever is live wins,
+never both, and the picture never flips between the two (the last frame stays until the next draws).
+
+**Fresh pushes only play by themselves.** A phone that learns of a buffered push plays it with catch-up only if the push
+is still live or ended at most 5 s ago. Older than that (a phone that was offline for hours), it never plays by itself:
+it downloads in the background and shows in the chat as a voice or video message bubble, a missed push at its own
+time, with a usual message notification; it plays on a tap. The same for audio and video, one to one and in groups.
+
+**The sender's bubble, and taking a push back.** A push someone didn't hear live shows on the sender's phone too, as a
+voice or video message bubble made from its own recording, with its state (waiting, delivered, played; per member in
+a group). The sender can delete it for everyone before or after it is played: deleteTalkBuffer(id) (its talker only)
+removes the server's buffer at once, and an end-to-end delete, as for a message, removes it from the phones that
+already have it. A push everyone heard live makes no bubble (unless the chat keeps pushes).
+
+**Groups.** Members with the group chat open are in its room live; the others get the buffer and a push. Opening a
+group doesn't warm its members (no silent group warm-up) unless hen asks for it.

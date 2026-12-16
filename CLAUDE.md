@@ -63,7 +63,12 @@ go run . enroll-code <user> | devices [user] | revoke <serial>
 go run . id | discovery                           # this server's id; check the DHT and the router from here
 go run . livekit update [version]                 # fetch LiveKit's release, check it, swap it in, restart it
 go run . app-update [--push]                      # read the app's release now; push app_update if new (or always)
+go run . app-update --test-build                  # push app_update now to the phones running a test build
 ```
+
+Deploying: merge main into the `release` branch; `.github/workflows/deploy.yml` builds and deploys it on the owner's
+server PC through its self-hosted runner and `deploy/deploy-windows.ps1` (docs/install.md, "Deploying from the release
+branch").
 
 After editing `proto/ptt.proto`, regenerate `proto/pttv1/ptt.pb.go` (committed). protoc comes from Maven Central,
 which is reachable where GitHub releases may not be; protoc-gen-go is pinned as a tool in go.mod:
@@ -78,7 +83,7 @@ bin/protoc --plugin=protoc-gen-go=bin/protoc-gen-go --go_out=. \
 
 - The admin commands read `config.json` and `admin.token` in the current folder (or beside the program), so run them
   from the server folder.
-- `config.json`, `certs/`, `users.json`, `devices.json`, `devices.revoked.json`, `pairs.json`, `groups.json`, `blobs/`, `livekit.yaml`, `livekit.keys`, `invites.json`, `app-release.json`,
+- `config.json`, `certs/`, `users.json`, `devices.json`, `devices.revoked.json`, `pairs.json`, `groups.json`, `blobs/`, `livekit.yaml`, `livekit.keys`, `invites.json`, `app-release.json`, `addresses.json`,
   `ptt.db`, `admin.token`, `gmail-client.json`, `gmail.token` and the FCM service-account key (`*-firebase-adminsdk-*.json`) are gitignored local state.
   `config.example.json` shows the shape. A second server for testing runs from its own folder with its own `port`
   and `admin_addr`, and `"port_mapping": false` so it leaves the router to the real one (docs/install.md).
@@ -114,14 +119,17 @@ fields); introspection is blocked too. Resolvers get the user with `auth.FromCon
   P-256 only), the `Registry` (`devices.json` plus `devices.revoked.json`; device numbers picked under its lock),
   `Service.Enroll` / `Renew`.
 - `certs`: the CA and server certificate setup makes, without OpenSSL.
-- `discovery`: server ids, `Fingerprint`, the DHT key, the sealed record, the publisher, STUN, `Own` addresses.
+- `discovery`: server ids, `Fingerprint`, the DHT key, the sealed record (also in every push, `Sealed`), the publisher
+  (`Changed`, `Moved`: pushed to the phones), STUN, `Own` addresses.
 - `portmap`: UPnP IGD and NAT-PMP, a `Mapper` of `{proto, port}` that maps, renews and removes.
 - `store`: SQLite (`ptt.db`, modernc.org/sqlite, pure Go): the devices' public keys and one-time prekeys, and the
   message queue, one row per (recipient device, envelope).
 - `invite`: invites (`invites.json`, hashed codes and passcodes, 7 days; the wrong passcodes in memory), and redeeming
   one: a new user named from the email or the display name and enrolled (`enrollWithInvite`), or an enrolled one
   (`acceptInvite`); both get a pairing token of the inviter. The server sends no invite mail: the inviter's phone
-  sends the link and passcode (`smtp` in an old config.json is taken and ignored).
+  sends the link and passcode (`smtp` in an old config.json is taken and ignored). `signin.go`: someone with a user here who reinstalls signs back in by a
+  friend's ordinary invite to their email: `requestSignIn` mails a sign-in link to the account's own email, and
+  `completeSignIn` takes it only from the phone that asked (a PKCE-like verifier).
 - `mail`: the Gmail API sender (`gmail.go`: the OAuth client file, `Login`'s loopback + PKCE sign-in, the
   gmail.send refresh token in `gmail.token`), used only for enrollment links (docs/install.md, "Email").
 - `livekit`: LiveKit's keys, room tokens (HS256, standard library), the room API (Twirp JSON), running
@@ -136,10 +144,11 @@ fields); introspection is blocked too. Resolvers get the user with `auth.FromCon
   (`ServeHTTP`, github.com/coder/websocket), presence (`presence.go`: online users, last seen, the Presence frames),
   `Revoked` (closes sockets, drops keys and queues) and the hourly `Sweep`.
 - `push`: FCM's HTTP v1 API (`fcm.go`: the service account, the RS256 JWT sign-in, standard library only) and the
-  `Pusher` (the kinds, priorities and TTLs, the per-device debounce, retries, dropping gone tokens).
+  `Pusher` (`Where` in every push, `Moved`; the kinds, priorities and TTLs, the per-device debounce, retries, dropping gone tokens).
 - `proto`: `ptt.proto` and its generated Go code in `proto/pttv1` (google.golang.org/protobuf).
 - `apprelease`: follows the app's GitHub releases hourly (`app_releases`, `app-release.json`), answers `appRelease`
-  and has the `Pusher` send `app_update` to every phone for a new one (or on `ptt-server app-update --push`) (docs/install.md, "App updates").
+  and has the `Pusher` send `app_update` to every phone for a new one (or on `ptt-server app-update --push`) (docs/install.md, "App updates"); `TestBuilds` follows main's
+  debug-latest and pushes only the test-build phones (`registerPush`'s `testBuild`; "Test builds").
 - `version`: `version/VERSION`.
 
 ## Conventions

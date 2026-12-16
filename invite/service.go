@@ -47,18 +47,28 @@ type Service struct {
 	limiter    *enroll.Limiter
 	now        func() time.Time
 
-	mu    sync.Mutex
-	wrong map[string]int // wrong passcodes, by invite id; in memory, so a restart starts the count again
+	// Mails a sign-in link (signin.go); nil when the server sends no mail.
+	SignInMail SignInMail
+
+	mu      sync.Mutex
+	wrong   map[string]int    // wrong passcodes, by invite id; in memory, so a restart starts the count again
+	mailed  map[string]int    // sign-in links mailed, by invite id
+	signIns map[string]signIn // mailed sign-in links waiting, by their token's hash
 }
 
 func NewService(store *Store, users *auth.Users, enrollment *enroll.Service, book *contacts.Book, now func() time.Time) *Service {
 	return &Service{Store: store, Users: users, Enrollment: enrollment, Book: book, limiter: enroll.NewLimiter(now),
-		now: now, wrong: map[string]int{}}
+		now: now, wrong: map[string]int{}, mailed: map[string]int{}, signIns: map[string]signIn{}}
 }
 
-// Create makes an invite from by, for email when it isn't empty, and gives its code and its passcode, for the
-// inviter's phone to send to the friend.
-func (s *Service) Create(by, email string) (Invite, string, string, error) {
+// Create makes an invite from by, for email when it isn't empty, with the friend's name as the inviter typed it
+// (trimmed, at most 64 characters, as a display name; may be empty), working for ttl (see Store.Create), and gives its
+// code and its passcode, for the inviter's phone to send to the friend.
+func (s *Service) Create(by, email, name string, ttl time.Duration) (Invite, string, string, error) {
+	name = strings.TrimSpace(name)
+	if r := []rune(name); len(r) > maxInviteName {
+		name = string(r[:maxInviteName])
+	}
 	if email != "" {
 		normalized, err := NormalizeEmail(email)
 		if err != nil {
@@ -66,12 +76,15 @@ func (s *Service) Create(by, email string) (Invite, string, string, error) {
 		}
 		email = normalized
 	}
-	invite, code, passcode, err := s.Store.Create(by, email)
+	invite, code, passcode, err := s.Store.Create(by, email, name, ttl)
 	if err == nil {
 		log.Printf("Invite %s made by %s (for %s), until %s", invite.ID, by, orAnyone(invite.Email), invite.ExpiresAt.Format(time.DateOnly))
 	}
 	return invite, code, passcode, err
 }
+
+// maxInviteName is the longest friend's name an invite keeps, in characters (as a display name).
+const maxInviteName = 64
 
 func orAnyone(email string) string {
 	if email == "" {
@@ -85,7 +98,12 @@ type Preview struct {
 	Inviter            string
 	InviterDisplayName string
 	Email              string
-	ExpiresAt          time.Time
+	// The friend's name as the inviter typed it; empty when none was given.
+	Name string
+	// The display name (or user name) of the user who already has the invite's email: "Welcome back"; empty for a
+	// new friend.
+	Account   string
+	ExpiresAt time.Time
 }
 
 // find is the pending invite with code, counting a wrong one against clientIP.
@@ -108,8 +126,28 @@ func (s *Service) Preview(clientIP, code string) (Preview, Rejection) {
 		return Preview{}, rejection
 	}
 	inviter := s.Users.Find(invite.InvitedBy)
+	account := ""
+	if user := s.Account(invite.Email); user != nil && user.Name != invite.InvitedBy {
+		account = user.DisplayName
+		if account == "" {
+			account = user.Name
+		}
+	}
 	return Preview{Inviter: invite.InvitedBy, InviterDisplayName: inviter.DisplayName, Email: invite.Email,
-		ExpiresAt: invite.ExpiresAt}, ""
+		Name: invite.Name, Account: account, ExpiresAt: invite.ExpiresAt}, ""
+}
+
+// RemoveWindow is how long after joining by an invite the inviter may take the new user out again (RemoveInvited):
+// for "Not Dana? Remove" on the inviter's phone, when the link reached someone else (2026-12-06, hen).
+const RemoveWindow = 7 * 24 * time.Hour
+
+// ErrNotYours is RemoveInvited of a user who didn't join by the caller's invite, or joined too long ago.
+var ErrNotYours = errors.New("only a user who joined by your invite in the last 7 days can be removed")
+
+// CanRemove says whether by may take user out: user joined by an invite of by's (AddInvited) within RemoveWindow.
+func (s *Service) CanRemove(by, user string) bool {
+	u := s.Users.Find(user)
+	return u != nil && u.InvitedBy != "" && u.InvitedBy == by && s.now().Sub(u.AddedAt) < RemoveWindow
 }
 
 // checkEmail is the email the new user gets, normalized: for an invite with one, email must be it (any case); for

@@ -14,6 +14,13 @@ extend type Mutation {
   """
   talkToken(peer: String, group: ID): TalkToken!
   """
+  Deletes a push the server's recorder kept for members who weren't in the talk room (docs/messaging.md, "Talk
+  buffer"), at once, whoever has or hasn't read it: only its talker may (2026-11-25, hen: the sender can take back a
+  push nobody heard live yet). The phones that already have it are told by an end-to-end delete, like a message's.
+  NOT_FOUND when there is no such buffer of the caller's.
+  """
+  deleteTalkBuffer(id: ID!): Boolean!
+  """
   A token to join call's own LiveKit room (phase 6, video calls), in the conversation with peer or group, after the
   same checks; call is 32 hex digits the caller's phone made and sent in its encrypted call invite, with the call's
   fresh media key. The first callToken binds the id to its conversation (INVALID for another one). The room takes at
@@ -21,6 +28,33 @@ extend type Mutation {
   (recordCall). LIVE_OFF without LiveKit.
   """
   callToken(call: ID!, peer: String, group: ID): TalkToken!
+}
+
+extend type Query {
+  """
+  The files the caller made that the server keeps (voice messages, attachments, shared pictures' previews and
+  originals), uploaded whole, the biggest first: the phone's Settings › Storage › On the server (2026-11-30, hen).
+  Still encrypted end to end; the phone knows from its own messages what each one is. Its maker deletes one with
+  DELETE /blob/<id>.
+  """
+  myFiles: [StoredFile!]!
+}
+
+"A file the caller made, as the server keeps it."
+type StoredFile {
+  id: ID!
+  "Its size in bytes."
+  size: Int!
+  createdAt: Time!
+  "When someone last opened it (noted at most hourly), if anyone did."
+  readAt: Time
+  "The conversations it can be read in: the other user of a one-to-one conversation, or a group's id."
+  peers: [String!]!
+  groups: [ID!]!
+  "A shared original (?keep=media)."
+  media: Boolean!
+  "The only copy: the maker's phone keeps none, so the server never deletes it to make room (?only=true)."
+  only: Boolean!
 }
 
 extend type ServerInfo {

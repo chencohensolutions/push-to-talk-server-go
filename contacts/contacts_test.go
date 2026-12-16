@@ -82,3 +82,34 @@ func TestTokensAndPairingsExpire(t *testing.T) {
 		t.Fatalf("token %d: %v", maxTokensPerUser+1, err)
 	}
 }
+
+// A token asked for by email works only for its requester's pair request, and counts against the requester.
+func TestRequestTokensBelongToTheRequester(t *testing.T) {
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	book, err := Open(filepath.Join(t.TempDir(), "pairs.json"), func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := book.NewRequestToken("dana", "hen")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if used, _ := book.UseToken(token, "dana", "yakov"); used {
+		t.Fatal("someone else used hen's request token")
+	}
+	if used, err := book.UseToken(token, "dana", "hen"); !used || err != nil {
+		t.Fatalf("UseToken: %v %v", used, err)
+	}
+	for i := 0; i < maxTokensPerUser; i++ { // the first was used up
+		if _, _, err := book.NewRequestToken("dana", "hen"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := book.NewRequestToken("sharon", "hen"); !errors.Is(err, ErrTooManyRequests) {
+		t.Fatalf("an 11th request: %v", err)
+	}
+	// Dana's own QR codes aren't held back by requests to her.
+	if _, _, err := book.NewToken("dana"); err != nil {
+		t.Fatalf("dana's own code: %v", err)
+	}
+}

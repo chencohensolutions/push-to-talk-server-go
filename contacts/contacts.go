@@ -61,6 +61,9 @@ type token struct {
 	owner     string
 	expiresAt time.Time
 	fetches   int
+	// requester is who asked the server for this token by email (NewRequestToken), the only one it pairs; empty for
+	// a token the owner's own phone made for its QR code or an invite.
+	requester string
 }
 
 // Book is pairs.json and the pairing tokens.
@@ -77,6 +80,8 @@ var (
 	ErrNoPairing = errors.New("no pairing with this user is waiting: scan their QR code again")
 	// ErrTooManyTokens is pairingToken from a user that holds maxTokensPerUser unused ones.
 	ErrTooManyTokens = fmt.Errorf("at most %d pairing tokens at once; wait for one to expire", maxTokensPerUser)
+	// ErrTooManyRequests is NewRequestToken from a user that asked for maxTokensPerUser in the last TokenTTL.
+	ErrTooManyRequests = fmt.Errorf("at most %d requests to pair at once; wait a few minutes", maxTokensPerUser)
 )
 
 // Open reads pairs.json at path; a missing file is no pairs yet.
@@ -194,7 +199,7 @@ func (b *Book) NewToken(owner string) (string, time.Time, error) {
 	b.dropExpiredTokens()
 	held := 0
 	for _, t := range b.tokens {
-		if t.owner == owner {
+		if t.owner == owner && t.requester == "" {
 			held++
 		}
 	}
@@ -203,6 +208,31 @@ func (b *Book) NewToken(owner string) (string, time.Time, error) {
 	}
 	expires := b.now().Add(TokenTTL)
 	b.tokens[sha256.Sum256([]byte(text))] = &token{owner: owner, expiresAt: expires}
+	return text, expires, nil
+}
+
+// NewRequestToken is a pairing token of owner made for requester, who asked to pair by owner's email (requestPair,
+// 2026-12-06): it works as one from owner's QR code, but only for a pair request from requester, and owner's phone
+// asks its user before confirming (no secret of theirs is in the request). Counted against requester, not owner, so
+// requests can't use up the owner's own codes.
+func (b *Book) NewRequestToken(owner, requester string) (string, time.Time, error) {
+	raw := make([]byte, 16)
+	rand.Read(raw)
+	text := base64.RawURLEncoding.EncodeToString(raw)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.dropExpiredTokens()
+	held := 0
+	for _, t := range b.tokens {
+		if t.requester == requester {
+			held++
+		}
+	}
+	if held >= maxTokensPerUser {
+		return "", time.Time{}, ErrTooManyRequests
+	}
+	expires := b.now().Add(TokenTTL)
+	b.tokens[sha256.Sum256([]byte(text))] = &token{owner: owner, expiresAt: expires, requester: requester}
 	return text, expires, nil
 }
 
@@ -246,7 +276,7 @@ func (b *Book) UseToken(text, owner, sender string) (bool, error) {
 	b.dropExpiredTokens()
 	key := sha256.Sum256([]byte(text))
 	t, ok := b.tokens[key]
-	if !ok || t.owner != owner || owner == sender {
+	if !ok || t.owner != owner || owner == sender || (t.requester != "" && t.requester != sender) {
 		return false, nil
 	}
 	delete(b.tokens, key)

@@ -1,11 +1,14 @@
 // Package blobs keeps clips and attachments: files of ciphertext under the blobs folder (blob_dir), each beside a
 // small JSON file that says who made it and for which conversation, so the server can tell who may read it. A clip
 // grows while its burst lasts (one record per ClipSegment) and readers follow it until its last segment; a file
-// (a voice message, an attachment) is uploaded with PUT, resumably. Both are deleted blob_days after they were
-// made. The server never holds a key to them. See docs/messaging.md, "Talk" and "Blobs".
+// (a voice message, an attachment, a shared picture's preview or original) is uploaded with PUT, resumably, and an
+// open file grows while it is uploaded, readers following it. They are deleted blob_days after they were made; a
+// shared original (Keep "media") media_days after it was made. The server never holds a key to them. See
+// docs/messaging.md, "Talk" and "Blobs".
 package blobs
 
 import (
+	"cmp"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -14,6 +17,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -23,8 +27,17 @@ import (
 )
 
 const (
-	// MaxFileBytes is the largest file a device may upload (a voice message or an attachment).
-	MaxFileBytes = 100 << 20
+	// DefaultMaxFileBytes is the largest file a device may upload (max_blob_mb): a shared video's original can be
+	// gigabytes (2026-11-28, hen: share videos; it was 100 MB before).
+	DefaultMaxFileBytes = 20 << 30
+	// KeepMedia marks a shared original (PUT ?keep=media): kept media_days (2026-11-28, hen: 30) after it was
+	// made, so whoever asks again, or the others in a group, get it without waking the sender's phone.
+	KeepMedia = "media"
+	// DefaultMinFreeBytes is the space a file upload must leave free on the blobs folder's disk (min_free_gb):
+	// originals are kept 30 days and a video can be gigabytes, so the server's disk mustn't fill up (2026-11-28, hen).
+	DefaultMinFreeBytes = 10 << 30
+	// staleUpload is how long an incomplete file may go without a byte before the sweep deletes it.
+	staleUpload = 48 * time.Hour
 	// MaxClipBytes bounds one clip: 60 seconds of 24 kbit/s Opus is about 180 KB; with push-to-video, 60 seconds of
 	// 1 Mbit/s video is about 7.5 MB.
 	MaxClipBytes = 8 << 20
@@ -43,6 +56,9 @@ const (
 	// Track: one participant's audio or video in a saved call, as the server's recorder received it from LiveKit
 	// (still encrypted end to end with the call's key): records of a timestamp, flags and one frame (package recorder).
 	Track Kind = "track"
+	// TalkBuffer: one push kept for the members who weren't in its talk room (package recorder, "Talk buffer"), in
+	// a Track's record format; Readers may read it, and it goes once they all have (or after the buffer's hours).
+	TalkBuffer Kind = "talk_buffer"
 )
 
 // TrackInfo is what a Track blob holds: whose stream, which, and when it began.
@@ -66,16 +82,56 @@ type Meta struct {
 	// The conversation: the other user of a one-to-one conversation, or a group's id.
 	Peer  string `json:"peer,omitempty"`
 	Group string `json:"group,omitempty"`
-	// For a file: its whole size, given when the upload began. For a clip: 0.
-	Total    int64     `json:"total,omitempty"`
+	// More conversations its maker shared it to (2026-11-28, hen: "share images between groups without doubling the
+	// storage"): the same sealed file, readable in each.
+	Shares []Conversation `json:"shares,omitempty"`
+	// For a file: its whole size, given when the upload began. For a clip, or an open file: 0.
+	Total int64 `json:"total,omitempty"`
+	// An open file (2026-11-28): uploaded while it is being made (a video's preview as the phone encodes it), so its
+	// size isn't known up front; the PUT with Blob-Last completes it, and readers may follow it until then.
+	Open bool `json:"open,omitempty"`
+	// "media" for a shared original (KeepMedia).
+	Keep string `json:"keep,omitempty"`
+	// The only copy (2026-11-30, hen: media kept on the server, managed from the phone): its maker's phone kept no
+	// copy of its own (an item shared into Talk that Talk can't read again later), so making room never deletes it;
+	// only its maker does (DELETE, or the phone's Storage › On the server).
+	Only bool `json:"only,omitempty"`
+	// When it was last fetched (a GET; noted at most hourly): media_total_gb lets the one fetched longest ago go first.
+	ReadAt time.Time `json:"read_at,omitempty"`
+	// When its last bytes arrived (a file): an upload left unfinished is deleted staleUpload after it.
+	Modified time.Time `json:"modified_at,omitempty"`
 	Size     int64     `json:"size"`
 	Complete bool      `json:"complete"`
 	Created  time.Time `json:"created_at"`
-	// For a Track: the stream it holds.
+	// For a Track: the stream it holds. For a TalkBuffer too (Call is the talk room).
 	Track *TrackInfo `json:"track,omitempty"`
+	// For a TalkBuffer: the users it was kept for, and those who have read it to its end.
+	Readers []string `json:"readers,omitempty"`
+	Read    []string `json:"read,omitempty"`
+	// For a TalkBuffer: the push's burst id (the talker's floor when it was kept), so a reader told later (its device
+	// away then) can match it with the push's "clip start" message.
+	Burst string `json:"burst,omitempty"`
 
 	writing bool // an upload is going on
 }
+
+// Conversation is a one-to-one conversation (the other user) or a group.
+type Conversation struct {
+	Peer  string `json:"peer,omitempty"`
+	Group string `json:"group,omitempty"`
+}
+
+// Conversations are every conversation m is readable in: the one it was made for, then those it was shared to.
+func (m Meta) Conversations() []Conversation {
+	out := make([]Conversation, 0, 1+len(m.Shares))
+	if m.Peer != "" || m.Group != "" {
+		out = append(out, Conversation{Peer: m.Peer, Group: m.Group})
+	}
+	return append(out, m.Shares...)
+}
+
+// MaxShares is how many conversations a file may be readable in.
+const MaxShares = 64
 
 var (
 	ErrExists   = errors.New("a blob with this id exists")
@@ -85,12 +141,23 @@ var (
 	ErrComplete = errors.New("the blob is complete")
 	ErrOffset   = errors.New("the upload doesn't continue where the blob ends")
 	ErrBusy     = errors.New("another upload of this blob is going on")
+	ErrFull     = errors.New("the server's disk is too full")
 )
 
 // Store is the blobs folder.
 type Store struct {
 	dir string
 	now func() time.Time
+	// MaxFile is the largest file (max_blob_mb; DefaultMaxFileBytes). MinFree is the space a file upload must leave
+	// free on the disk (min_free_gb; DefaultMinFreeBytes); 0 doesn't check. Free answers the space left (the disk's,
+	// or a test's).
+	MaxFile int64
+	MinFree int64
+	// MaxTotal bounds everything in the blobs folder (media_total_gb, bytes; 0: no bound; 2026-11-28, hen: "limit the
+	// whole server cache data to 1tb"): a new file that wouldn't fit makes room by deleting the oldest files first
+	// (never a saved call's tracks or a talk buffer, nor one being uploaded); the hourly sweep keeps to it too.
+	MaxTotal int64
+	Free     func() int64
 
 	mu    sync.Mutex
 	metas map[string]*Meta
@@ -112,7 +179,7 @@ func Open(dir string, now func() time.Time) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	s := &Store{dir: dir, now: now, metas: map[string]*Meta{}, grew: map[string]chan struct{}{}}
+	s := &Store{dir: dir, now: now, MaxFile: DefaultMaxFileBytes, MinFree: DefaultMinFreeBytes, metas: map[string]*Meta{}, grew: map[string]chan struct{}{}}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -129,10 +196,23 @@ func Open(dir string, now func() time.Time) (*Store, error) {
 		}
 		if info, err := os.Stat(s.dataPath(id)); err == nil {
 			m.Size = info.Size() // what is on disk wins over the last saved size
+			if m.Kind == File && !m.Complete {
+				m.Modified = info.ModTime().UTC()
+			}
 		}
 		s.metas[id] = &m
 	}
+	s.Free = func() int64 { return freeBytes(dir) }
 	return s, nil
+}
+
+// roomFor says whether n more bytes leave MinFree on the disk (true when the disk can't be read).
+func (s *Store) roomFor(n int64) bool {
+	if s.MinFree <= 0 || s.Free == nil {
+		return true
+	}
+	free := s.Free()
+	return free < 0 || free-n >= s.MinFree
 }
 
 // Root is the blobs folder.
@@ -154,15 +234,25 @@ func (s *Store) Create(m Meta) error {
 	if !ValidID(m.ID) {
 		return ErrBadID
 	}
-	if m.Kind == File && (m.Total <= 0 || m.Total > MaxFileBytes) {
-		return fmt.Errorf("%w: a file is 1 byte to %d MB", ErrTooLarge, MaxFileBytes>>20)
+	if m.Kind == File && !m.Open && (m.Total <= 0 || m.Total > s.MaxFile) {
+		return fmt.Errorf("%w: a file is 1 byte to %d MB", ErrTooLarge, s.MaxFile>>20)
+	}
+	if m.Open {
+		m.Total = 0
+	}
+	if m.Kind == File && !s.roomFor(m.Total) {
+		return ErrFull
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.metas[m.ID]; ok {
 		return ErrExists
 	}
+	if m.Kind == File && !s.makeRoom(m.Total) {
+		return ErrFull
+	}
 	m.Size, m.Complete, m.Created = 0, false, s.now().UTC()
+	m.Modified = m.Created
 	f, err := os.OpenFile(s.dataPath(m.ID), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
@@ -174,6 +264,41 @@ func (s *Store) Create(m Meta) error {
 	}
 	s.metas[m.ID] = &m
 	return nil
+}
+
+// SetOnly marks file id as the only copy (Meta.Only).
+func (s *Store) SetOnly(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.metas[id]
+	if !ok || m.Kind != File {
+		return ErrNotFound
+	}
+	if m.Only {
+		return nil
+	}
+	m.Only = true
+	return s.saveMeta(m)
+}
+
+// FilesOf are the files user made that are uploaded whole, the biggest first: what the phone's Storage › On the
+// server lists.
+func (s *Store) FilesOf(user string) []Meta {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Meta
+	for _, m := range s.metas {
+		if m.Kind == File && m.Owner == user && m.Complete {
+			out = append(out, *m)
+		}
+	}
+	slices.SortFunc(out, func(a, b Meta) int {
+		if a.Size != b.Size {
+			return cmp.Compare(b.Size, a.Size)
+		}
+		return a.Created.Compare(b.Created)
+	})
+	return out
 }
 
 // Get is blob id's meta.
@@ -214,12 +339,12 @@ func (s *Store) AppendRecord(id string, record []byte, last bool) error {
 	switch {
 	case !ok:
 		return ErrNotFound
-	case m.Kind != Clip && m.Kind != Track:
+	case m.Kind != Clip && m.Kind != Track && m.Kind != TalkBuffer:
 		return fmt.Errorf("blob %s isn't a clip or a track", id)
 	case m.Complete:
 		return ErrComplete
 	case m.Kind == Clip && m.Size+4+int64(len(record)) > MaxClipBytes,
-		m.Kind == Track && m.Size+4+int64(len(record)) > MaxTrackBytes:
+		(m.Kind == Track || m.Kind == TalkBuffer) && m.Size+4+int64(len(record)) > MaxTrackBytes:
 		return ErrTooLarge
 	}
 	f, err := os.OpenFile(s.dataPath(id), os.O_WRONLY|os.O_APPEND, 0o600)
@@ -281,8 +406,9 @@ func (s *Store) Finish(id string) error {
 }
 
 // Write adds the bytes of r to file id at offset, which must be where the file ends now (an upload that broke off
-// continues from the size HEAD or GET answers). It answers the file's size after.
-func (s *Store) Write(id string, offset int64, r io.Reader) (int64, error) {
+// continues from the size HEAD or GET answers). It answers the file's size after. A file with a Total is complete
+// with its last byte; an open file when last is set (Blob-Last) and all of r has arrived.
+func (s *Store) Write(id string, offset int64, r io.Reader, last bool) (int64, error) {
 	s.mu.Lock()
 	m, ok := s.metas[id]
 	if !ok {
@@ -306,8 +432,15 @@ func (s *Store) Write(id string, offset int64, r io.Reader) (int64, error) {
 		s.mu.Unlock()
 		return 0, ErrBusy
 	}
+	if m.Open && !s.roomFor(0) {
+		s.mu.Unlock()
+		return m.Size, ErrFull
+	}
 	m.writing = true
-	total := m.Total
+	total, open := m.Total, m.Open
+	if open {
+		total = s.MaxFile
+	}
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
@@ -327,8 +460,12 @@ func (s *Store) Write(id string, offset int64, r io.Reader) (int64, error) {
 		return offset, ErrTooLarge
 	}
 	m.Size = offset + n
-	if m.Size == total {
+	m.Modified = s.now().UTC()
+	if (!open && m.Size == total) || (open && last && err == nil) {
 		m.Complete = true
+		if open {
+			m.Total = m.Size
+		}
 		if serr := s.saveMeta(m); err == nil {
 			err = serr
 		}
@@ -358,6 +495,88 @@ func (s *Store) Delete(id string) {
 	s.remove(id)
 }
 
+// Share makes file id readable in conversation c too, and starts its keeping time again (the new conversation gets
+// it as long as a new upload would stay). Sharing it where it is already readable only starts the time again.
+func (s *Store) Share(id string, c Conversation) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.metas[id]
+	if !ok || m.Kind != File {
+		return ErrNotFound
+	}
+	if !slices.Contains(m.Conversations(), c) {
+		if len(m.Shares) >= MaxShares {
+			return ErrTooLarge
+		}
+		m.Shares = append(m.Shares, c)
+	}
+	m.Created = s.now()
+	return s.saveMeta(m)
+}
+
+// Unshare takes file id out of conversation c; the file is deleted when no conversation is left. Answers whether it
+// is still kept.
+func (s *Store) Unshare(id string, c Conversation) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.metas[id]
+	if !ok {
+		return false
+	}
+	left := slices.DeleteFunc(m.Conversations(), func(x Conversation) bool { return x == c })
+	if len(left) == 0 {
+		s.remove(id)
+		return false
+	}
+	m.Peer, m.Group, m.Shares = left[0].Peer, left[0].Group, left[1:]
+	if len(m.Shares) == 0 {
+		m.Shares = nil
+	}
+	s.saveMeta(m)
+	return true
+}
+
+// ForgetUser deletes what a removed user left on the server (2026-11-30, hen: deleting an account must really delete
+// its encrypted data): every clip, voice message and shared file they made, their own streams in saved calls and in
+// kept pushes (a Track or TalkBuffer whose LiveKit identity is "user.device"), and their place among a kept push's
+// listeners (the push goes once nobody is left to hear it). Answers how many blobs were deleted. Others' files sent
+// to them stay: they are the sender's, who can delete them.
+func (s *Store) ForgetUser(user string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for id, m := range s.metas {
+		own := m.Owner == user
+		if (m.Kind == Track || m.Kind == TalkBuffer) && m.Track != nil {
+			own = identityUser(m.Track.Identity) == user
+		}
+		if own {
+			s.remove(id)
+			n++
+			continue
+		}
+		if m.Kind == TalkBuffer && slices.Contains(m.Readers, user) {
+			m.Readers = slices.DeleteFunc(m.Readers, func(r string) bool { return r == user })
+			m.Read = slices.DeleteFunc(m.Read, func(r string) bool { return r == user })
+			if len(m.Readers) == 0 {
+				s.remove(id)
+				n++
+				continue
+			}
+			s.saveMeta(m)
+		}
+	}
+	return n
+}
+
+// identityUser is the user of a LiveKit identity "user.device" (user names may hold dots: the last one splits).
+func identityUser(identity string) string {
+	if i := strings.LastIndex(identity, "."); i > 0 {
+		return identity[:i]
+	}
+	return identity
+}
+
 func (s *Store) remove(id string) {
 	delete(s.metas, id)
 	s.notify(id)
@@ -365,14 +584,203 @@ func (s *Store) remove(id string) {
 	os.Remove(s.metaPath(id))
 }
 
-// Expire deletes the clips and attachments made before before, and answers how many. A saved call's tracks are
-// deleted on their own schedule (ExpireTracks), not here.
-func (s *Store) Expire(before time.Time) int {
+// Expire deletes the clips and attachments made before before, the shared media (Keep "media") made before
+// mediaBefore (zero: never; 2026-11-28, hen: "keep forever everything"), and the files whose upload stopped staleUpload ago unfinished, and answers how many. A saved
+// call's tracks are deleted on their own schedule (ExpireTracks), not here.
+func (s *Store) Expire(before, mediaBefore time.Time) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stale := s.now().Add(-staleUpload)
+	n := 0
+	for id, m := range s.metas {
+		if m.Kind == Track || m.Kind == TalkBuffer || m.writing {
+			continue
+		}
+		cutoff := before
+		if m.Only {
+			cutoff = time.Time{}
+		} else if m.Keep == KeepMedia {
+			// A zero mediaBefore: shared media is kept until MaxTotal needs its room.
+			cutoff = mediaBefore
+		}
+		gone := m.Created.Before(cutoff) ||
+			(m.Kind == File && !m.Complete && !m.Modified.IsZero() && m.Modified.Before(stale))
+		if gone {
+			s.remove(id)
+			n++
+		}
+	}
+	before0 := len(s.metas)
+	s.makeRoom(0)
+	return n + before0 - len(s.metas)
+}
+
+// SetClock changes the store's clock (tests that sweep days ahead).
+func (s *Store) SetClock(now func() time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.now = now
+}
+
+// makeRoom deletes the oldest files until n more bytes fit MaxTotal, and says whether they do. Called under mu.
+func (s *Store) makeRoom(n int64) bool {
+	if s.MaxTotal <= 0 {
+		return true
+	}
+	var total, kept int64
+	var evictable []*Meta
+	for _, m := range s.metas {
+		total += m.Size
+		if m.Kind == File && !m.writing && !m.Only {
+			evictable = append(evictable, m)
+		} else {
+			kept += m.Size
+		}
+	}
+	if total+n <= s.MaxTotal {
+		return true
+	}
+	// More than all that could go: nothing is deleted for it.
+	if kept+n > s.MaxTotal {
+		return false
+	}
+	// The one fetched longest ago goes first (2026-11-28, hen: "media will get deleted by the oldest fetch request").
+	sort.Slice(evictable, func(i, j int) bool { return evictable[i].lastUse().Before(evictable[j].lastUse()) })
+	for _, m := range evictable {
+		if total+n <= s.MaxTotal {
+			break
+		}
+		total -= m.Size
+		s.remove(m.ID)
+	}
+	return total+n <= s.MaxTotal
+}
+
+// lastUse is when m was last fetched, or made when it never was.
+func (m *Meta) lastUse() time.Time {
+	if m.ReadAt.After(m.Created) {
+		return m.ReadAt
+	}
+	return m.Created
+}
+
+// Fetched notes that file id was read now (GET), for MaxTotal's order; written at most hourly per file.
+func (s *Store) Fetched(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.metas[id]
+	if !ok || m.Kind != File {
+		return
+	}
+	now := s.now().UTC()
+	if now.Sub(m.ReadAt) < time.Hour {
+		return
+	}
+	m.ReadAt = now
+	s.saveMeta(m)
+}
+
+// ExpireOrphans deletes the data files that have no meta (no .json beside them, so no blob the store knows) and
+// were last written before before, and answers how many. They are left when a delete took the meta but not the
+// data (on Windows a file a reader still has open can't be removed) or a server stopped mid-write; nothing reads
+// them and Expire never sees them (2026-11-28: 28 such files on hen-server). Create makes the data file and its
+// meta under the store's lock, so a file it is making is never taken for one.
+func (s *Store) ExpireOrphans(before time.Time) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, e := range entries {
+		id, ok := strings.CutSuffix(e.Name(), ".blob")
+		if !ok || !ValidID(id) || e.IsDir() {
+			continue
+		}
+		if _, known := s.metas[id]; known {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || !info.ModTime().Before(before) {
+			continue
+		}
+		if os.Remove(s.dataPath(id)) == nil {
+			n++
+		}
+	}
+	return n
+}
+
+// ReadToEnd notes that user read TalkBuffer id to its end, and deletes it once every reader has; it answers whether
+// it was deleted.
+func (s *Store) ReadToEnd(id, user string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.metas[id]
+	if !ok || m.Kind != TalkBuffer || !m.Complete {
+		return false
+	}
+	if !slices.Contains(m.Read, user) {
+		m.Read = append(m.Read, user)
+		s.saveMeta(m)
+	}
+	for _, r := range m.Readers {
+		if !slices.Contains(m.Read, r) {
+			return false
+		}
+	}
+	s.remove(id)
+	return true
+}
+
+// SetBurst notes TalkBuffer id's burst id (see Meta.Burst).
+func (s *Store) SetBurst(id, burst string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.metas[id]
+	if !ok || m.Kind != TalkBuffer || burst == "" || m.Burst == burst {
+		return
+	}
+	m.Burst = burst
+	s.saveMeta(m)
+}
+
+// UnreadTalkBuffers are the TalkBuffers kept for user that user hasn't read to their end, oldest first.
+func (s *Store) UnreadTalkBuffers(user string) []Meta {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Meta
+	for _, m := range s.metas {
+		if m.Kind == TalkBuffer && m.Track != nil && slices.Contains(m.Readers, user) && !slices.Contains(m.Read, user) {
+			out = append(out, *m)
+		}
+	}
+	slices.SortFunc(out, func(a, b Meta) int { return a.Created.Compare(b.Created) })
+	return out
+}
+
+// TalkBuffersOf are the TalkBuffers user's own pushes made that are still kept, oldest first.
+func (s *Store) TalkBuffersOf(user string) []Meta {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Meta
+	for _, m := range s.metas {
+		if m.Kind == TalkBuffer && m.Track != nil && m.Owner == user {
+			out = append(out, *m)
+		}
+	}
+	slices.SortFunc(out, func(a, b Meta) int { return a.Created.Compare(b.Created) })
+	return out
+}
+
+// ExpireTalkBuffers deletes the TalkBuffers made before before (livekit.talk_buffer_hours), and answers how many.
+func (s *Store) ExpireTalkBuffers(before time.Time) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
 	for id, m := range s.metas {
-		if m.Kind != Track && m.Created.Before(before) {
+		if m.Kind == TalkBuffer && m.Created.Before(before) {
 			s.remove(id)
 			n++
 		}

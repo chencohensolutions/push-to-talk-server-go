@@ -17,9 +17,10 @@ extend type Mutation {
   "A new group owned by the caller's user, its only member. TOO_MANY_GROUPS past 200 owned."
   createGroup: Group!
   """
-  The owner invites user, a contact (paired, neither blocked the other; NOT_PAIRED or BLOCKED otherwise), to the
-  group. The invitation itself (the group's name, the owner's signed change) goes to the user's devices end to end;
-  this only lets them accept. GROUP_FULL past 50 members and invited. Inviting a member again changes nothing.
+  The owner invites user, anyone on the server (neither blocked the other; BLOCKED otherwise; since 2026-12-06 not
+  only contacts), to the group. The invitation itself (the group's name, the owner's signed change) goes to the
+  user's devices end to end, so until they answer the owner and they may fetch each other's prekey bundles and send
+  to each other as members do; this only lets them accept (a contact's phone accepts by itself). GROUP_FULL past 50 members and invited. Inviting a member again changes nothing.
   """
   inviteToGroup(group: ID!, user: String!): Group!
   "The caller's user, invited, joins the group. NOT_INVITED otherwise."

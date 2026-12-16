@@ -30,6 +30,10 @@ type InvitePreviewResult interface {
 	IsInvitePreviewResult()
 }
 
+type SignInRequestResult interface {
+	IsSignInRequestResult()
+}
+
 type AppRelease struct {
 	// The release's tag: v1.0.3.
 	Tag string `json:"tag"`
@@ -123,6 +127,14 @@ func (EnrollmentRejected) IsEnrollmentPreviewResult() {}
 
 func (EnrollmentRejected) IsEnrollDeviceResult() {}
 
+type FoundUser struct {
+	User string `json:"user"`
+	// The name they gave for themselves when they joined by an invite; null otherwise.
+	DisplayName *string `json:"displayName,omitempty"`
+	// Whether the caller and they are paired already.
+	Paired bool `json:"paired"`
+}
+
 type Group struct {
 	// 32 hex digits; what a group Send names.
 	ID    string `json:"id"`
@@ -138,7 +150,11 @@ type Invite struct {
 	// A short id, to cancel it by.
 	ID string `json:"id"`
 	// The address only it may be redeemed with; null for whoever opens it.
-	Email     *string   `json:"email,omitempty"`
+	Email *string `json:"email,omitempty"`
+	// The friend's name as the inviter typed it; null when none was given.
+	Name *string `json:"name,omitempty"`
+	// The email already has a user here ("Dana is already on Talk"): opening the invite signs a new phone of theirs back in.
+	OnTalk    bool      `json:"onTalk"`
 	CreatedAt time.Time `json:"createdAt"`
 	ExpiresAt time.Time `json:"expiresAt"`
 }
@@ -178,7 +194,12 @@ type InvitePreview struct {
 	Inviter            string  `json:"inviter"`
 	InviterDisplayName *string `json:"inviterDisplayName,omitempty"`
 	// The address the invite is for; null for anyone.
-	Email     *string   `json:"email,omitempty"`
+	Email *string `json:"email,omitempty"`
+	// The friend's name as the inviter typed it, for the join screen's name field; null when none was given.
+	Name *string `json:"name,omitempty"`
+	// The display name (or user name) of the user who already has the invite's email: the phone shows "Welcome back" and
+	// asks for a sign-in link (requestSignIn) instead of joining. Null for a new friend, and for an invite without email.
+	Account   *string   `json:"account,omitempty"`
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
@@ -187,6 +208,8 @@ func (InvitePreview) IsInvitePreviewResult() {}
 type InviteRejected struct {
 	Reason InviteRejectedReason `json:"reason"`
 }
+
+func (InviteRejected) IsSignInRequestResult() {}
 
 func (InviteRejected) IsInvitePreviewResult() {}
 
@@ -219,10 +242,15 @@ type Me struct {
 	DisplayName *string `json:"displayName,omitempty"`
 	// The email the user joined with by an invite (the one the inviter typed, or for an invite to anyone the one they gave, unverified); null otherwise.
 	Email *string `json:"email,omitempty"`
+	// The user is in the server's config.json "admins": its phones may make enrollment links for other users
+	// (createEnrollmentLink), and show Send enrollment link on a contact's page.
+	Admin bool `json:"admin"`
 	// The user's identity key, base64; null until a device of the user uploaded it (uploadPrekeys).
 	IdentityKey *string `json:"identityKey,omitempty"`
 	// The user shows their presence to contacts (setPresenceVisible).
 	PresenceVisible bool `json:"presenceVisible"`
+	// The user shows contacts whether they can hear talk now (setHearVisible).
+	HearVisible bool `json:"hearVisible"`
 	// The calling device has an FCM token registered (registerPush).
 	PushRegistered bool `json:"pushRegistered"`
 	// The calling device registered notifications as on.
@@ -296,6 +324,8 @@ type Presence struct {
 	Online bool `json:"online"`
 	// When offline: when the user was last connected, rounded down to 5 minutes; null when unknown (not since the server started) or hidden.
 	LastSeen *time.Time `json:"lastSeen,omitempty"`
+	// While online: whether they can hear talk now, as their phone last said; null when not said or hidden.
+	Hear *Hear `json:"hear,omitempty"`
 }
 
 type Query struct {
@@ -360,6 +390,38 @@ type ServerInfo struct {
 	KeepsCalls bool `json:"keepsCalls"`
 }
 
+type SignInInput struct {
+	// The t of the mailed link.
+	Token string `json:"token"`
+	// The secret whose SHA-256 was requestSignIn's challenge.
+	Verifier string `json:"verifier"`
+	// As in EnrollDeviceInput.
+	DeviceName    string        `json:"deviceName"`
+	Csr           string        `json:"csr"`
+	KeyProtection KeyProtection `json:"keyProtection"`
+}
+
+type SignInRequestInput struct {
+	// From the invite link.
+	Code     string `json:"code"`
+	Passcode string `json:"passcode"`
+	// For an invite without an email: the account's address. Ignored when the invite has one.
+	Email *string `json:"email,omitempty"`
+	// base64url (no padding) of the SHA-256 of a secret of at least 32 random bytes the phone keeps until completeSignIn.
+	Challenge string `json:"challenge"`
+}
+
+type SignInSent struct {
+	// The user the link signs in as.
+	User        string  `json:"user"`
+	DisplayName *string `json:"displayName,omitempty"`
+	// Where the link went, partly hidden: da••@gmail.com.
+	Email     string    `json:"email"`
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
+func (SignInSent) IsSignInRequestResult() {}
+
 type SignedPrekey struct {
 	KeyID     int    `json:"keyId"`
 	PublicKey string `json:"publicKey"`
@@ -371,6 +433,23 @@ type SignedPrekeyInput struct {
 	KeyID     int    `json:"keyId"`
 	PublicKey string `json:"publicKey"`
 	Signature string `json:"signature"`
+}
+
+// A file the caller made, as the server keeps it.
+type StoredFile struct {
+	ID string `json:"id"`
+	// Its size in bytes.
+	Size      int       `json:"size"`
+	CreatedAt time.Time `json:"createdAt"`
+	// When someone last opened it (noted at most hourly), if anyone did.
+	ReadAt *time.Time `json:"readAt,omitempty"`
+	// The conversations it can be read in: the other user of a one-to-one conversation, or a group's id.
+	Peers  []string `json:"peers"`
+	Groups []string `json:"groups"`
+	// A shared original (?keep=media).
+	Media bool `json:"media"`
+	// The only copy: the maker's phone keeps none, so the server never deletes it to make room (?only=true).
+	Only bool `json:"only"`
 }
 
 type TalkToken struct {
@@ -461,6 +540,70 @@ func (e EnrollmentRejectedReason) MarshalJSON() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// Whether a user can hear a push now (the HearState frame; docs/messaging.md, "Can hear").
+type Hear string
+
+const (
+	// Talk plays out loud.
+	HearOk Hear = "OK"
+	// The ringer is silent or on vibrate, or the talk or media volume is at 0: pushes are saved for later.
+	HearSilent Hear = "SILENT"
+	// Do Not Disturb is on.
+	HearDnd Hear = "DND"
+	// In a phone call.
+	HearInCall Hear = "IN_CALL"
+)
+
+var AllHear = []Hear{
+	HearOk,
+	HearSilent,
+	HearDnd,
+	HearInCall,
+}
+
+func (e Hear) IsValid() bool {
+	switch e {
+	case HearOk, HearSilent, HearDnd, HearInCall:
+		return true
+	}
+	return false
+}
+
+func (e Hear) String() string {
+	return string(e)
+}
+
+func (e *Hear) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = Hear(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid Hear", str)
+	}
+	return nil
+}
+
+func (e Hear) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+func (e *Hear) UnmarshalJSON(b []byte) error {
+	s, err := strconv.Unquote(string(b))
+	if err != nil {
+		return err
+	}
+	return e.UnmarshalGQL(s)
+}
+
+func (e Hear) MarshalJSON() ([]byte, error) {
+	var buf bytes.Buffer
+	e.MarshalGQL(&buf)
+	return buf.Bytes(), nil
+}
+
 type InviteRejectedReason string
 
 const (
@@ -479,6 +622,12 @@ const (
 	InviteRejectedReasonInvalidCsr InviteRejectedReason = "INVALID_CSR"
 	// The inviter opened their own invite.
 	InviteRejectedReasonOwnInvite InviteRejectedReason = "OWN_INVITE"
+	// requestSignIn: no user here has the email.
+	InviteRejectedReasonNoAccount InviteRejectedReason = "NO_ACCOUNT"
+	// requestSignIn: the server can't send mail.
+	InviteRejectedReasonNoMail InviteRejectedReason = "NO_MAIL"
+	// completeSignIn: the link was opened on another phone than the one that asked for it.
+	InviteRejectedReasonOtherPhone InviteRejectedReason = "OTHER_PHONE"
 )
 
 var AllInviteRejectedReason = []InviteRejectedReason{
@@ -490,11 +639,14 @@ var AllInviteRejectedReason = []InviteRejectedReason{
 	InviteRejectedReasonRateLimited,
 	InviteRejectedReasonInvalidCsr,
 	InviteRejectedReasonOwnInvite,
+	InviteRejectedReasonNoAccount,
+	InviteRejectedReasonNoMail,
+	InviteRejectedReasonOtherPhone,
 }
 
 func (e InviteRejectedReason) IsValid() bool {
 	switch e {
-	case InviteRejectedReasonInvalidCode, InviteRejectedReasonInvalidEmail, InviteRejectedReasonEmailMismatch, InviteRejectedReasonEmailTaken, InviteRejectedReasonWrongPasscode, InviteRejectedReasonRateLimited, InviteRejectedReasonInvalidCsr, InviteRejectedReasonOwnInvite:
+	case InviteRejectedReasonInvalidCode, InviteRejectedReasonInvalidEmail, InviteRejectedReasonEmailMismatch, InviteRejectedReasonEmailTaken, InviteRejectedReasonWrongPasscode, InviteRejectedReasonRateLimited, InviteRejectedReasonInvalidCsr, InviteRejectedReasonOwnInvite, InviteRejectedReasonNoAccount, InviteRejectedReasonNoMail, InviteRejectedReasonOtherPhone:
 		return true
 	}
 	return false

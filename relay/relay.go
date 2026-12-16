@@ -57,8 +57,12 @@ type Relay struct {
 	Blobs *blobs.Store
 	// How long a blob is kept (blob_days).
 	BlobTTL time.Duration
+	// How long a shared original is kept (media_days).
+	MediaTTL time.Duration
 	// How long a saved call's tracks are kept after recording starts (livekit.keep_call_days); 0 keeps them.
 	CallTTL time.Duration
+	// How long a talk buffer is kept when not all its readers read it (livekit.talk_buffer_hours).
+	TalkBufferTTL time.Duration
 	// The LiveKit room API, to take cut-off devices out of rooms; nil without LiveKit.
 	Live *livekit.Client
 
@@ -70,6 +74,8 @@ type Relay struct {
 	// The users with a device connected now, and when the others were last (Presence), since the server started.
 	online   map[string]bool
 	lastSeen map[string]time.Time
+	// hear is what each online user's phone last said of whether they can hear talk (HearState).
+	hear map[string]pb.Hear
 
 	// Talk: the floor of each conversation held now, and the bursts whose clip is still open, by id.
 	talkMu sync.Mutex
@@ -82,7 +88,7 @@ type Relay struct {
 // New is a relay over these stores.
 func New(users *auth.Users, registry *enroll.Registry, st *store.Store, book *contacts.Book, queueTTL time.Duration, now func() time.Time) *Relay {
 	return &Relay{Users: users, Registry: registry, Store: st, Book: book, QueueTTL: queueTTL, Now: now,
-		conns: map[store.Device]*conn{}, online: map[string]bool{}, lastSeen: map[string]time.Time{},
+		conns: map[store.Device]*conn{}, online: map[string]bool{}, lastSeen: map[string]time.Time{}, hear: map[string]pb.Hear{},
 		floors: map[string]*burst{}, bursts: map[string]*burst{}, calls: map[string]call{}}
 }
 
@@ -147,8 +153,8 @@ func sortedNumbers(m map[int]int) []int {
 	return out
 }
 
-// MayFetchBundles says whether caller may fetch target's prekey bundles: its own user, a contact or a member of a
-// group caller is in (neither blocked the other), or with an unused pairing token of target (counted: a token allows
+// MayFetchBundles says whether caller may fetch target's prekey bundles: its own user, a contact, a member of a
+// group caller is in, or the owner or an invited one of a group of the other (neither blocked the other), or with an unused pairing token of target (counted: a token allows
 // a few fetches).
 func (r *Relay) MayFetchBundles(caller, target, routingToken string) error {
 	if r.Users.Find(target) == nil {
@@ -160,7 +166,7 @@ func (r *Relay) MayFetchBundles(caller, target, routingToken string) error {
 	if r.Book.Blocked(caller, target) {
 		return Blocked
 	}
-	if r.Book.Paired(caller, target) || r.ShareGroup(caller, target) {
+	if r.Book.Paired(caller, target) || r.ShareGroupOrInvite(caller, target) {
 		return nil
 	}
 	if routingToken != "" && r.Book.TokenFetch(routingToken, target) {
@@ -262,7 +268,7 @@ func (r *Relay) route(from store.Device, send *pb.Send) *pb.SendResult {
 		if !slices.Contains(r.EnrolledDevices(from.User), int(e.GetRecipientDevice())) {
 			return refuse(pb.SendResult_UNKNOWN_USER, "device %d of %s isn't enrolled", e.GetRecipientDevice(), from.User)
 		}
-		return r.queue(from, envelopes, result)
+		return r.queue(from, envelopes, result, false)
 	}
 
 	token := ""
@@ -278,7 +284,13 @@ func (r *Relay) route(from store.Device, send *pb.Send) *pb.SendResult {
 			// one-to-one messages (the group's sender keys travel that way), but they call each other in the group.
 			return refuse(pb.SendResult_NOT_PAIRED, "%s isn't a contact of %s: one-to-one calls are for contacts", other, from.User)
 		}
-		if !r.Book.Paired(from.User, other) && !r.ShareGroup(from.User, other) {
+		carriesToken := slices.ContainsFunc(envelopes, func(e *pb.Envelope) bool {
+			return e.GetRecipientUser() == other && e.GetRoutingToken() != ""
+		})
+		// A pair request (its envelopes carry a token) goes the token's way even between members of a group, who may
+		// otherwise reach each other without one: it must use the token up and record the pairing, or the confirmPair
+		// after it finds no pairing waiting (2026-12-04, two members of a group couldn't pair by QR code).
+		if !r.Book.Paired(from.User, other) && (carriesToken || !r.ShareGroupOrInvite(from.User, other)) {
 			// A pair request: every envelope for the recipient carries the same unused token of the recipient.
 			for _, e := range envelopes {
 				if e.GetRecipientUser() != other {
@@ -347,16 +359,17 @@ func (r *Relay) route(from store.Device, send *pb.Send) *pb.SendResult {
 		}
 		log.Printf("Pair request from %s to %s, by a pairing token", from.User, other)
 	}
-	return r.queue(from, envelopes, result)
+	return r.queue(from, envelopes, result, send.GetEphemeral() && token == "")
 }
 
-// queue stores the envelopes of an accepted Send and wakes the recipients' connections.
-func (r *Relay) queue(from store.Device, envelopes []*pb.Envelope, result *pb.SendResult) *pb.SendResult {
-	return r.queueIn(from, "", envelopes, result)
+// queue stores the envelopes of an accepted Send and wakes the recipients' connections; ephemeral ones only go to
+// the connections open now.
+func (r *Relay) queue(from store.Device, envelopes []*pb.Envelope, result *pb.SendResult, ephemeral bool) *pb.SendResult {
+	return r.queueIn(from, "", envelopes, result, ephemeral)
 }
 
 // queueIn is queue for envelopes of a group Send (group is its id; "" for any other Send).
-func (r *Relay) queueIn(from store.Device, group string, envelopes []*pb.Envelope, result *pb.SendResult) *pb.SendResult {
+func (r *Relay) queueIn(from store.Device, group string, envelopes []*pb.Envelope, result *pb.SendResult, ephemeral bool) *pb.SendResult {
 	now := r.Now()
 	queued := make([]store.Queued, 0, len(envelopes))
 	for _, e := range envelopes {
@@ -380,6 +393,15 @@ func (r *Relay) queueIn(from store.Device, group string, envelopes []*pb.Envelop
 			ID: out.Id, Envelope: frame})
 		result.EnvelopeIds = append(result.EnvelopeIds, out.Id)
 	}
+	if ephemeral {
+		// Straight to the open connections, behind what they are sent already; nothing is stored.
+		for _, q := range queued {
+			r.liveBytes(q.To, q.Envelope)
+		}
+		result.Status = pb.SendResult_ACCEPTED
+		result.ServerTimestamp = now.UnixMilli()
+		return result
+	}
 	if err := r.Store.Enqueue(queued, store.Limits{Envelopes: maxQueuedEnvelopes, Bytes: maxQueuedBytes}, now); err != nil {
 		result.EnvelopeIds = nil
 		var full store.QueueFull
@@ -394,6 +416,8 @@ func (r *Relay) queueIn(from store.Device, group string, envelopes []*pb.Envelop
 		return result
 	}
 	result.Status = pb.SendResult_ACCEPTED
+	// The time every recipient sees on the envelopes: the sender's phone files its own message there too.
+	result.ServerTimestamp = now.UnixMilli()
 	for _, q := range queued {
 		r.wake(q.To)
 	}
@@ -449,6 +473,12 @@ func (r *Relay) Revoked(user string) {
 	}
 	if !exists {
 		forget(store.Device{User: user})
+		// A removed user's encrypted blobs go too (2026-11-30, hen: deleting an account really deletes its data).
+		if r.Blobs != nil {
+			if n := r.Blobs.ForgetUser(user); n > 0 {
+				log.Printf("Deleted %d blobs of removed user %s", n, user)
+			}
+		}
 		if err := r.Book.RemoveUser(user); err != nil {
 			log.Printf("Forgetting the contacts of %s: %v", user, err)
 		}
@@ -473,6 +503,9 @@ func (r *Relay) Revoked(user string) {
 	}
 }
 
+// orphanAge is how long a blob data file without a meta waits before the sweep deletes it.
+const orphanAge = time.Hour
+
 // Sweep deletes the envelopes older than QueueTTL, and what is kept for devices no longer enrolled.
 func (r *Relay) Sweep() {
 	if n, err := r.Store.Expire(r.Now().Add(-r.QueueTTL)); err != nil {
@@ -481,13 +514,23 @@ func (r *Relay) Sweep() {
 		log.Printf("Expired %d envelopes no device took in %v", n, r.QueueTTL)
 	}
 	if r.Blobs != nil && r.BlobTTL > 0 {
-		if n := r.Blobs.Expire(r.Now().Add(-r.BlobTTL)); n > 0 {
+		if n := r.Blobs.Expire(r.Now().Add(-r.BlobTTL), r.mediaBefore()); n > 0 {
 			log.Printf("Deleted %d clips and attachments older than %v", n, r.BlobTTL)
+		}
+	}
+	if r.Blobs != nil {
+		if n := r.Blobs.ExpireOrphans(r.Now().Add(-orphanAge)); n > 0 {
+			log.Printf("Deleted %d blob files that had no meta", n)
 		}
 	}
 	if r.Blobs != nil && r.CallTTL > 0 {
 		if n := r.Blobs.ExpireTracks(r.Now().Add(-r.CallTTL)); n > 0 {
 			log.Printf("Deleted %d kept-call tracks older than %v", n, r.CallTTL)
+		}
+	}
+	if r.Blobs != nil && r.TalkBufferTTL > 0 {
+		if n := r.Blobs.ExpireTalkBuffers(r.Now().Add(-r.TalkBufferTTL)); n > 0 {
+			log.Printf("Deleted %d talk buffers older than %v", n, r.TalkBufferTTL)
 		}
 	}
 	users, err := r.Store.KeyedUsers()
@@ -512,4 +555,13 @@ func (r *Relay) Run(ctx context.Context) {
 		case <-ticker.C:
 		}
 	}
+}
+
+// mediaBefore is when shared media made before is deleted: media_days ago, or never (the zero time) when media_days
+// is -1, the default (2026-11-28, hen: "keep forever everything"; media_total_gb bounds it instead).
+func (r *Relay) mediaBefore() time.Time {
+	if r.MediaTTL > 0 {
+		return r.Now().Add(-r.MediaTTL)
+	}
+	return time.Time{}
 }

@@ -209,6 +209,34 @@ icacls C:\PttServer\* /reset /T /C
 
 On macOS and Linux run it with launchd or systemd from the server folder.
 
+## Deploying from the release branch
+
+The owner's server updates itself from the `release` branch (hen, 2026-12-04): merge main into `release` and
+`.github/workflows/deploy.yml` runs on a GitHub Actions runner on the server PC. It vets, tests and builds the pushed
+commit there, then `deploy/deploy-windows.ps1` keeps the old program as `ptt-server.exe.bak-before-<commit>`, stops
+ptt-server and livekit-server, puts the new one in place, starts it with the folder's `start-ptt.ps1` and, if it isn't
+running ten seconds later, puts the old one back and fails the run. Actions › Deploy › Run workflow (on `release`)
+deploys again by hand. The repository and its Actions logs are public, so the script prints versions and process
+state, never the server log. The job first marks its work folder as a safe git directory: the runner may run as
+another Windows user than the one who made the folder (after a reboot it starts from the "PTT autostart" task), and git
+refuses such a checkout as "dubious ownership" (2026-12-07).
+
+Setting up the runner, once, at the PC in an administrator's PowerShell (the steps and the one-time code are on
+GitHub: Settings › Actions › Runners › New self-hosted runner › Windows):
+
+```powershell
+mkdir C:\actions-runner; cd C:\actions-runner
+# download and unpack the runner as GitHub's page shows, then:
+.\config.cmd --url https://github.com/chencohensolutions/push-to-talk-server-go --token <the code from that page> `
+  --name hen-server --labels ptt-production --runasservice --windowslogonaccount "NT AUTHORITY\SYSTEM"
+```
+
+It runs as a service as SYSTEM, so it can stop the ptt-server an administrator started and start the new one (which
+then runs as SYSTEM too); Go and git must be on the system PATH.
+Because the repository is public, keep Settings › Actions › General › "Require approval for
+all external contributors" on (a stranger's pull request could otherwise ask for this runner), and protect `release`
+so only the owner pushes to it.
+
 ## Ports
 
 | Port | Who listens | Open to the internet |
@@ -251,6 +279,24 @@ kept without a push: a phone that needs it finds it when the app opens.
 SHA-256, and its notes; null before the first read or with the watch off. A phone reads it when the app opens and
 when `app_update` arrives. It downloads the APK from GitHub and installs it only when the file's SHA-256 matches and
 it is signed with the phone's own app key. Android asks the user to confirm the install.
+
+**Test builds** (2026-12-12, hen: "can it happen instantly without periodic check"). Phones running a debug build of
+the app update themselves from its rolling `debug-latest` prerelease, main's newest build. So that they do it within
+minutes of a merge, the server reads `releases/tags/debug-latest` every two minutes too (`apprelease.TestBuilds`,
+with the last answer's ETag: GitHub doesn't count "not modified" against its 60 requests an hour), and when the APK on
+it changes it pushes `app_update` (kept a day) only to the phones that registered as test builds (`registerPush`'s
+`testBuild`, `test_build` in `devices.json`; 2026-12-12, hen: "update only my phone"). They read debug-latest and
+install it; other phones aren't pushed. The first build seen after a start
+isn't pushed (test builds also look each hour and when the app opens). It follows `app_releases`: `"none"` turns it
+off too.
+
+At once, too: right after the app's CI publishes debug-latest it sends this repository a `test-build`
+repository_dispatch (the app repository's `SERVER_DISPATCH_TOKEN` secret: a fine-grained token for this repository
+with Contents read and write). `.github/workflows/test-build.yml` runs on the server PC's self-hosted runner, like
+deploys, and runs `ptt-server app-update --test-build` (the admin `pushTestBuild`) in `C:\src\ptt-server`, so the
+test-build phones are pushed seconds after the
+build is out; nothing on the PC is opened to the internet. Without the secret, or with the runner down, the two-minute
+look still finds it.
 
 **By hand.** `ptt-server app-update` (run in the server folder, like the other admin commands) has the running server
 read the release now instead of at the next hour, and push `app_update` if it is new. `ptt-server app-update --push`

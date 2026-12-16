@@ -41,6 +41,7 @@ const usage = `usage:
   ptt-server livekit update [version] put LiveKit's latest release (or that version) beside ptt-server, checked
                                       against its checksums, and have the running server restart LiveKit
   ptt-server app-update [--push]      read the app's latest GitHub release now and push app_update to the phones
+  ptt-server app-update --test-build  push app_update now to the phones running a test build (main's newest build)
                                       if it is new; --push pushes it even if it was announced before
 
 The commands but setup, service, id, discovery and mail-login talk to the running server's admin API.

@@ -57,3 +57,4 @@ smtp.password
 livekit.keys
 livekit.yaml
 app-release.json
+addresses.json

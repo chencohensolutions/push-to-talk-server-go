@@ -64,6 +64,24 @@ addresses found. Every connection checks the server's key against the fingerprin
 CA kept at enrollment), never the host name, so a new IP works and another server at an old address is refused
 (`serve_discovery_test.go`, `TestAPhoneReconnectsAfterTheAddressChanges`).
 
+How long that takes: the phone's socket tries again after 1, 2, 5, 10 and 30 seconds, then every 30 seconds, and each
+try that fails on the network runs the finder. The finder tries the kept addresses at most every 10 seconds, and asks
+the DHT at most every 2 minutes. The server works out its addresses every 5 minutes. So a server that moved while
+running is found within about 5 minutes plus the phone's 2 (less with a push, below).
+
+## Telling the phones
+
+The DHT is the fallback; pushes are quicker (2026-12-08, hen). Every FCM push carries the sealed record of where the
+server is now (`data.where`, docs/messaging.md, "Push"), and when the server's addresses change it pushes `moved`,
+with that record, to every phone with a push token, connected or not. A phone opens the record with the fingerprint
+and keeps its addresses first among the ones it tries, so the next try reaches the server.
+
+A move is a change of the addresses other than IPv6 ones (`discovery.Moved`): `public_url`, the router's, STUN's
+public IPv4, the LAN's. Global IPv6 addresses change by themselves (Windows makes new temporary ones every day), so
+they count only for a server with no other address; they still reach the phones with the next push. The addresses
+last seen are kept in `addresses.json` (`addresses_file`), so a server that comes back at another address after a
+restart pushes `moved` too. The first start, with no file, pushes nothing.
+
 ## Opening the router
 
 The server asks the home router to forward its ports to this machine (package `portmap`), so nobody has to forward
@@ -80,7 +98,8 @@ them by hand:
   ports out. That address is published right after the main one, so a phone tries 56400 first and 443 when it fails,
   and keeps the one that answered. Live audio follows through LiveKit's relay on the same port (docs/install.md,
   "LiveKit"). When another machine at home holds 443, the log says the router refused it and the rest works as
-  before. `"port_443": false` turns it off; a server whose `port` is 443 needs none.
+  before. `"port_443": false` turns it off; a server whose `port` is 443 needs none. The first time a server publishes the 443
+  address its list changes, so its phones get one "moved" push.
 - When another machine holds the outside port, the next four are asked for and the one granted is published. A port
   marked `Exact` (LiveKit's, which tells phones its own port number) is never moved: it is mapped to the same number
   outside or not at all, and a NAT-PMP router that grants another number is asked to remove it again.

@@ -20,6 +20,12 @@ func (r *Relay) ShareGroup(a, c string) bool {
 	return r.Groups != nil && r.Groups.ShareGroup(a, c)
 }
 
+// ShareGroupOrInvite is ShareGroup, or one of the two owns a group the other is invited to: the owner's phone sends the
+// signed invitation end to end to someone who may not be a contact (2026-12-06, groups take anyone on the server).
+func (r *Relay) ShareGroupOrInvite(a, c string) bool {
+	return r.Groups != nil && (r.Groups.ShareGroup(a, c) || r.Groups.Invites(a, c))
+}
+
 // groupTargets is the active devices a group Send from device from goes to: every member's but the sending device,
 // leaving out members who blocked the sender or whom it blocked, by user.
 func (r *Relay) groupTargets(from store.Device, g groups.Group) (map[string]map[int]int, error) {
@@ -118,7 +124,7 @@ func (r *Relay) routeGroup(from store.Device, send *pb.Send, result *pb.SendResu
 		result.Status = pb.SendResult_ACCEPTED
 		return result
 	}
-	return r.queueIn(from, g.ID, envelopesOut, result)
+	return r.queueIn(from, g.ID, envelopesOut, result, send.GetEphemeral())
 }
 
 // AnnounceGroup queues a GROUP_CHANGED envelope about group g, made by user by, to every enrolled device of g's

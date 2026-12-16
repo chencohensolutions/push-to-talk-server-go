@@ -152,5 +152,5 @@ func (n *Node) Lookup(ctx context.Context, key ed25519.PublicKey, fingerprint st
 	if err := bencode.Unmarshal(got.V, &sealed); err != nil {
 		return Record{}, fmt.Errorf("the DHT's record isn't one of ours: %w", err)
 	}
-	return open(sealed, fingerprint)
+	return Open(sealed, fingerprint)
 }

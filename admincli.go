@@ -38,6 +38,8 @@ func runAdminCommand(config auth.AppConfig, command string, args []string) error
 		return devicesCommand(config, args)
 	case command == "revoke" && len(args) == 1:
 		return revokeCommand(config, args[0])
+	case command == "app-update" && len(args) == 1 && args[0] == "--test-build":
+		return testBuildCommand(config)
 	case command == "app-update" && (len(args) == 0 || len(args) == 1 && args[0] == "--push"):
 		return appUpdateCommand(config, len(args) == 1)
 	default:
@@ -338,6 +340,19 @@ func adminQuery(config auth.AppConfig, query string, variables map[string]any, o
 		return fmt.Errorf("%s", result.Errors[0].Message)
 	}
 	return json.Unmarshal(result.Data, out)
+}
+
+// testBuildCommand is `ptt-server app-update --test-build`: the server pushes app_update now to the devices running a
+// test build of the app, for main's newest build (the server PC's runner runs it; docs/install.md, "Test builds").
+func testBuildCommand(config auth.AppConfig) error {
+	var data struct {
+		PushTestBuild int `json:"pushTestBuild"`
+	}
+	if err := adminQuery(config, `mutation { pushTestBuild }`, nil, &data); err != nil {
+		return err
+	}
+	fmt.Printf("Pushed app_update to %d test-build devices.\n", data.PushTestBuild)
+	return nil
 }
 
 // appUpdateCommand is `ptt-server app-update [--push]`: the server reads the app's latest release now, and pushes

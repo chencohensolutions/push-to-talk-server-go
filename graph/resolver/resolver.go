@@ -34,12 +34,20 @@ type Resolver struct {
 	// Keeps every call without re-encoding it (callToken starts it, callRecording lists it); nil without LiveKit or
 	// with livekit.keep_calls false.
 	Recorder *recorder.Recorder
+	// The talk buffer's recorder (2026-11-25): told of each talk room a phone asks for; nil without LiveKit.
+	TalkBuffers *recorder.TalkBuffers
 	// Follows the app's releases (appRelease); nil when config.json turns it off.
 	AppReleases *apprelease.Watcher
+	// Who may make enrollment links for other users (config.json "admins"; createEnrollmentLink, Me.admin).
+	IsAdmin func(user string) bool
 	// The server's build, shown by serverInfo.
 	Version string
 	// Who this server is and where, for serverInfo.discovery; nil when unknown.
 	Discovery func() *model.ServerDiscovery
+	// Removes a user and everything the server keeps of them (deleteAccount; the same as ptt-server user remove).
+	DeleteUser func(name string) error
+	// Counts userByEmail per user.
+	emailLookups lookupLimiter
 }
 
 // APIVersion is serverInfo.api: raised when a change needs newer apps.
@@ -87,8 +95,9 @@ func (r *Resolver) enrolledDevice(enrolled enroll.Enrolled) model.EnrolledDevice
 	}
 }
 
-func inviteModel(i invite.Invite) *model.Invite {
-	return &model.Invite{ID: i.ID, Email: nonEmpty(i.Email), CreatedAt: i.CreatedAt, ExpiresAt: i.ExpiresAt}
+func inviteModel(i invite.Invite, invites *invite.Service) *model.Invite {
+	return &model.Invite{ID: i.ID, Email: nonEmpty(i.Email), Name: nonEmpty(i.Name), OnTalk: invites.Account(i.Email) != nil,
+		CreatedAt: i.CreatedAt, ExpiresAt: i.ExpiresAt}
 }
 
 func pairingModel(p invite.Pairing) *model.InvitePairing {

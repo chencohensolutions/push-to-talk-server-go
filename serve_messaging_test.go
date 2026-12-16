@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/chencohensolutions/push-to-talk-server-go/auth"
 	"net/http"
 	"strings"
 	"testing"
@@ -212,6 +213,10 @@ func kindOf(f *pb.Frame) string {
 		return "talk_state"
 	case *pb.Frame_ClipSegment:
 		return "clip_segment"
+	case *pb.Frame_BufferedTalk:
+		return "buffered_talk"
+	case *pb.Frame_TalkKept:
+		return "talk_kept"
 	}
 	return "other"
 }
@@ -397,6 +402,10 @@ func TestTwoUsersPairAndExchangeEnvelopes(t *testing.T) {
 		if e.SenderUser != "dana" || e.SenderDevice != 1 || e.RecipientUser != "hen" || e.Type != pb.Envelope_PREKEY_MESSAGE ||
 			e.RoutingToken != "" || string(e.Ciphertext) != "ciphertext for hen" || e.ServerTimestamp == 0 {
 			t.Fatalf("hen got %v", e)
+		}
+		// The sender is told the time its envelopes got, the same on every device (it files its message there).
+		if e.ServerTimestamp != r.ServerTimestamp {
+			t.Fatalf("hen's envelope at %d, the SendResult says %d", e.ServerTimestamp, r.ServerTimestamp)
 		}
 		s.ack(t, e.Id)
 	}
@@ -836,8 +845,8 @@ func TestAPhoneMakesTheCodeToLinkAnother(t *testing.T) {
 	}
 }
 
-// After every phone was lost, the user's new phone replaces the identity key, once the old phones are revoked, and
-// every contact hears of it.
+// After every phone was lost, the user's new phone replaces the identity key; the lost phone, still active on the
+// server, is revoked by it, and every contact hears of it.
 func TestReplacingTheIdentityKey(t *testing.T) {
 	env := newTestEnv(t)
 	env.addUsers(t, "hen", "dana")
@@ -851,13 +860,6 @@ func TestReplacingTheIdentityKey(t *testing.T) {
 	fresh := env.phone(t, "hen")
 	newKey := ecKey()
 	replace := `mutation($k: String!) { replaceIdentityKey(identityKey: $k) }`
-	if r := env.graphql(t, fresh.client, replace, map[string]any{"k": b64(newKey)}); errorCode(r) != "OTHER_DEVICES_ACTIVE" {
-		t.Fatalf("with the lost phone still active: %+v", r.Errors)
-	}
-	if err := adminQuery(env.adminConfig, `mutation($s: String!) { revokeDevice(serial: $s) { serial } }`,
-		map[string]any{"s": lost.serial}, &struct{}{}); err != nil {
-		t.Fatal(err)
-	}
 	if r := env.graphql(t, fresh.client, replace, map[string]any{"k": b64(newKey)}); string(r.Data["replaceIdentityKey"]) != "true" {
 		t.Fatalf("replaceIdentityKey: %+v", r)
 	}
@@ -866,6 +868,9 @@ func TestReplacingTheIdentityKey(t *testing.T) {
 		t.Fatalf("dana got %v", e)
 	}
 	env.uploadKeys(t, fresh, newKey)
+	if r := env.graphql(t, lost.client, `{ me { name } }`, nil); r.Status != 401 && len(r.Errors) == 0 {
+		t.Fatalf("the lost phone still gets in: %+v", r)
+	}
 }
 
 // An envelope no device takes is deleted after queue_days.
@@ -899,5 +904,174 @@ func TestTheSocketNeedsACertificate(t *testing.T) {
 		&websocket.DialOptions{HTTPClient: client})
 	if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("/ws without a certificate: %v %v", err, resp)
+	}
+}
+
+// An ephemeral Send (live typing's draft, 2026-11-23) reaches only the devices connected now: nothing is queued for
+// the others, and nothing comes when they connect later.
+func TestAnEphemeralSendIsNeverQueued(t *testing.T) {
+	env := newTestEnv(t)
+	env.addUsers(t, "hen")
+	handset, tablet, laptop := env.phone(t, "hen"), env.phone(t, "hen"), env.phone(t, "hen")
+	identity := ecKey()
+	env.uploadKeys(t, handset, identity)
+	env.uploadKeys(t, tablet, identity)
+	env.uploadKeys(t, laptop, identity)
+	phoneSocket, tabletSocket := env.socket(t, handset), env.socket(t, tablet)
+	send := &pb.Send{ClientId: "draft", Ephemeral: true}
+	for _, d := range []store.Device{dev(tablet), dev(laptop)} {
+		send.Envelopes = append(send.Envelopes, &pb.Envelope{RecipientUser: d.User, RecipientDevice: uint32(d.Number),
+			Type: pb.Envelope_MESSAGE, Ciphertext: []byte("draft")})
+	}
+	phoneSocket.write(t, &pb.Frame{Kind: &pb.Frame_Send{Send: send}})
+	if r := phoneSocket.next(t, "send_result").GetSendResult(); r.Status != pb.SendResult_ACCEPTED || len(r.EnvelopeIds) != 2 {
+		t.Fatalf("ephemeral send: %v", r)
+	}
+	if e := tabletSocket.envelope(t); string(e.Ciphertext) != "draft" || e.SenderUser != "hen" {
+		t.Fatalf("the connected tablet got %v", e)
+	}
+	if n, _ := env.store.QueueLength(dev(tablet)); n != 0 {
+		t.Fatalf("queued for the tablet: %d", n)
+	}
+	if n, _ := env.store.QueueLength(dev(laptop)); n != 0 {
+		t.Fatalf("queued for the laptop, not connected: %d", n)
+	}
+	// The laptop connects: nothing waits for it.
+	env.socket(t, laptop).quiet(t)
+	// The same Send without the flag is queued as always.
+	if r := phoneSocket.send(t, pb.Envelope_MESSAGE, "", dev(tablet), dev(laptop)); r.Status != pb.SendResult_ACCEPTED {
+		t.Fatalf("a plain send: %v", r)
+	}
+	if n, _ := env.store.QueueLength(dev(laptop)); n != 1 {
+		t.Fatalf("a plain send for the laptop: %d queued", n)
+	}
+}
+
+// An admin's phone (config.json "admins") makes an enrollment code for another user (createEnrollmentLink), which
+// enrolls a new phone of that user; anyone else's phone is refused, and only 3 wait at once for one user.
+func TestAnAdminsPhoneMakesAnEnrollmentLink(t *testing.T) {
+	env := newTestEnv(t, func(c *auth.AppConfig) { c.Admins = []string{"hen"} })
+	env.addUsers(t, "hen", "dana", "yakov")
+	hen := env.phone(t, "hen")
+	dana := env.phone(t, "dana")
+
+	var me struct{ Admin bool }
+	if r := env.graphql(t, hen.client, `{ me { admin } }`, nil); json.Unmarshal(r.Data["me"], &me) != nil || !me.Admin {
+		t.Fatalf("an admin's me: %s %+v", r.Data["me"], r.Errors)
+	}
+	if r := env.graphql(t, dana.client, `{ me { admin } }`, nil); json.Unmarshal(r.Data["me"], &me) != nil || me.Admin {
+		t.Fatalf("another user's me: %s %+v", r.Data["me"], r.Errors)
+	}
+
+	create := `mutation($user: String!) { createEnrollmentLink(user: $user) { code expiresAt } }`
+	if code := errorCode(env.graphql(t, dana.client, create, map[string]any{"user": "yakov"})); code != "NOT_ADMIN" {
+		t.Fatalf("a code from a phone that isn't an admin's: %q", code)
+	}
+	if code := errorCode(env.graphql(t, hen.client, create, map[string]any{"user": "nobody"})); code != "UNKNOWN_USER" {
+		t.Fatalf("a code for nobody: %q", code)
+	}
+
+	r := env.graphql(t, hen.client, create, map[string]any{"user": "yakov"})
+	var link struct{ Code, ExpiresAt string }
+	if err := json.Unmarshal(r.Data["createEnrollmentLink"], &link); err != nil || link.Code == "" || len(r.Errors) > 0 {
+		t.Fatalf("createEnrollmentLink: %s %+v", r.Data["createEnrollmentLink"], r.Errors)
+	}
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if enrolled := env.enroll(t, link.Code, key); enrolled.Typename != "EnrolledDevice" || enrolled.User != "yakov" {
+		t.Fatalf("enrolling with the admin's code: %+v", enrolled)
+	}
+	if again := env.enroll(t, link.Code, key); again.Typename == "EnrolledDevice" {
+		t.Fatalf("an admin's code worked twice")
+	}
+
+	for i := 0; i < 3; i++ {
+		if r := env.graphql(t, hen.client, create, map[string]any{"user": "dana"}); len(r.Errors) > 0 {
+			t.Fatalf("code %d for dana: %+v", i+1, r.Errors)
+		}
+	}
+	if code := errorCode(env.graphql(t, hen.client, create, map[string]any{"user": "dana"})); code != "RATE_LIMITED" {
+		t.Fatalf("a fourth waiting code: %q", code)
+	}
+}
+
+// Add someone by email (2026-12-06): hen finds dana by her address, asks the server for a pairing token of hers made
+// for him, and pairs with it as with her QR code; dana's phone confirms when she taps Add. The token works only for
+// hen, a block refuses it, and lookups are limited.
+func TestPairingByEmail(t *testing.T) {
+	env := newTestEnv(t)
+	env.addUsers(t, "hen", "dana", "eli")
+	if err := userEmailCommand(env.adminConfig, "dana", "Dana.Cohen@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	hen, dana, eli := env.phone(t, "hen"), env.phone(t, "dana"), env.phone(t, "eli")
+	for _, p := range []*phone{hen, dana, eli} {
+		env.uploadKeys(t, p, ecKey())
+	}
+	henSocket, eliSocket, danaSocket := env.socket(t, hen), env.socket(t, eli), env.socket(t, dana)
+
+	lookup := func(p *phone, email string) (json.RawMessage, string) {
+		r := env.graphql(t, p.client, `query($e: String!) { userByEmail(email: $e) { user displayName paired } }`,
+			map[string]any{"e": email})
+		return r.Data["userByEmail"], errorCode(r)
+	}
+	if found, code := lookup(hen, " dana.cohen@EXAMPLE.com "); code != "" || !strings.Contains(string(found), `"user":"dana"`) ||
+		!strings.Contains(string(found), `"paired":false`) {
+		t.Fatalf("userByEmail: %s %s", found, code)
+	}
+	if found, _ := lookup(hen, "nobody@example.com"); string(found) != "null" {
+		t.Fatalf("an address nobody has: %s", found)
+	}
+	if found, _ := lookup(dana, "dana.cohen@example.com"); string(found) != "null" {
+		t.Fatalf("her own address: %s", found)
+	}
+
+	request := func(p *phone, user string) (string, string) {
+		r := env.graphql(t, p.client, `mutation($u: String!) { requestPair(user: $u) { token expiresAt } }`,
+			map[string]any{"u": user})
+		var got struct{ Token string }
+		json.Unmarshal(r.Data["requestPair"], &got)
+		return got.Token, errorCode(r)
+	}
+	token, code := request(hen, "dana")
+	if code != "" || len(token) != 22 {
+		t.Fatalf("requestPair: %q %s", token, code)
+	}
+	// Eli can't use hen's token.
+	if _, problem := env.bundles(t, eli, "dana", token); problem != "" {
+		t.Fatalf("bundles with a token (a fetch isn't the pair): %s", problem)
+	}
+	if r := eliSocket.send(t, pb.Envelope_PREKEY_MESSAGE, token, dev(dana)); r.Status == pb.SendResult_ACCEPTED {
+		t.Fatalf("eli sent with hen's token: %v", r)
+	}
+	if _, problem := env.bundles(t, hen, "dana", token); problem != "" {
+		t.Fatalf("hen's bundles with his token: %s", problem)
+	}
+	if r := henSocket.send(t, pb.Envelope_PREKEY_MESSAGE, token, dev(dana)); r.Status != pb.SendResult_ACCEPTED {
+		t.Fatalf("hen's pair request: %v", r)
+	}
+	if e := danaSocket.envelope(t); e.SenderUser != "hen" {
+		t.Fatalf("dana got: %v", e)
+	}
+	if state, code := env.mutate(t, hen, "confirmPair", "dana"); state != "WAITING" {
+		t.Fatalf("hen confirms: %s %s", state, code)
+	}
+	if state, code := env.mutate(t, dana, "confirmPair", "hen"); state != "PAIRED" {
+		t.Fatalf("dana taps Add: %s %s", state, code)
+	}
+
+	env.mutate(t, dana, "block", "eli")
+	if _, code := request(eli, "dana"); code != "BLOCKED" {
+		t.Fatalf("a request to someone who blocked you: %s", code)
+	}
+	if _, code := request(eli, "nobody"); code != "UNKNOWN_USER" {
+		t.Fatalf("a request to nobody: %s", code)
+	}
+	for i := 0; i < 40; i++ {
+		if _, code = lookup(eli, "someone@example.com"); code != "" {
+			break
+		}
+	}
+	if code != "RATE_LIMITED" {
+		t.Fatalf("40 lookups in a row: %s", code)
 	}
 }

@@ -64,7 +64,14 @@ Removed user hen and revoked 1 of its devices
   the same.
 - `users.json` also keeps each user's public identity key (`identity_key`), set by the first device's
   `uploadPrekeys` ([messaging.md](messaging.md)). `user remove` drops it with the user, and the user's pairs, blocks,
-  prekeys and queued envelopes go too.
+  prekeys and queued envelopes go too, and every encrypted blob they made (`blobs.Store.ForgetUser`, 2026-11-30, hen:
+  deleting an account must really delete its data): their clips, voice messages and shared files, their own streams
+  in saved calls and kept pushes (by the LiveKit identity), and their place among a kept push's listeners. Files a
+  contact sent them stay the contact's. The revoked certificates' serials stay in `devices.revoked.json`, so the
+  certificates stay refused.
+- **Deleting an account** (Google Play asks for it in the app): `deleteAccount` from any enrolled device of the user
+  does exactly what `user remove` does (`server.deleteUser`), then the phone wipes itself. NOT_ENROLLED for a
+  certificate made outside enrollment.
 - `presence_hidden` is set when the user hides their presence from contacts (`setPresenceVisible`;
   [messaging.md](messaging.md), "Presence").
 
@@ -118,11 +125,34 @@ only the address it went to. So a device enrolls only by a link its user receive
 - The mail holds the same `ptt://enroll?code=…&server=…&fingerprint=…&key=…&address=…` link as the QR code (below),
   built by the running server from its own discovery (`enrollmail.go`), and the server, id and code to type when the
   mail app doesn't open `ptt://` links. The app's Enroll screen takes the link pasted (its Paste button).
+- The link to tap is its web form (2026-11-24, hen: Gmail drops `ptt://` links):
+  `https://chencohensolutions.github.io/push-to-talk-server-go/enroll#code=…&server=…`, the server repo's GitHub Pages. The
+  words after `#` are the `ptt://` link's own and never reach GitHub (a browser keeps the fragment); the page opens
+  Talk with them ("Open in Talk", an Android intent with the latest release as its fallback), and the app reads the
+  web form as the `ptt://` link too (its AppLinks). The `ptt://` link stays in the mail below it.
 - The code is the same one-time, 10-minute code, kept hashed in memory. If the mail can't be sent, the code is
   dropped at once and the command says why (no `mail-login` yet, or the grant was revoked).
 - A user without an email gets no code: `enroll-code` says to give it one with `user email`.
 - Linking a phone (below) and invites ("Invites") are unchanged: an enrolled phone makes the code, or the inviter's
   phone sends the invite to the friend's address.
+
+### Enrollment links from an admin's phone
+
+The users in `config.json`'s `admins` (by name: `"admins": ["hen"]`; 2026-12-04, hen) can make an enrollment code for
+another user from their phone: **Send enrollment link** on a contact's page, which shares the `ptt://enroll` link
+(in its web form) through the phone's share sheet, to WhatsApp or any other app. It is for re-enrolling someone whose
+phone was reset or reinstalled, without going to the server's desktop.
+
+- `createEnrollmentLink(user)` answers the same one-time, 10-minute code as `enroll-code`, kept hashed in memory;
+  the phone builds the link from what it knows of the server (its fingerprint, DHT key and addresses), as Link a
+  phone does.
+- Only an admin's phone may ask (`NOT_ADMIN` otherwise; `me.admin` tells the app whether to show the action), only
+  for a user the server has (`UNKNOWN_USER`), and at most 3 such codes wait at once for one user (`RATE_LIMITED`).
+  The server logs who made a code for whom.
+- With `gmail` set the code is not mailed: the admin chose to send it themselves. That is the one way around
+  "enrolls only by a link its user received at their own address", and only admins have it. A link sent to the wrong
+  chat enrolls a phone as that user if used within the 10 minutes; `devices` shows it and `revoke` ends it.
+- Without `admins` (the default) nobody has it.
 
 ### Enrolling by QR code
 
@@ -160,9 +190,11 @@ the friend and pair them with the inviter, so the friend needs no code from the 
 from the user's own mail app or any chat app (owner's decision, 2026-11-22: invitations go from client to client).
 So the server holds no mail account or password, and nothing it sends can be spoofed or land in spam.
 
-1. The inviter's phone calls `createInvite(email)`. The server keeps the invite in `invites.json` (`invites_file`):
-   a short `id`, the SHA-256 of its code, the SHA-256 of `<id>/<passcode>`, who made it, the email it is for
-   (optional, lower case), and when it expires, **7 days** on. The code (128 random bits, base64url) and the
+1. The inviter's phone calls `createInvite(email, name, hours)`. The server keeps the invite in `invites.json`
+   (`invites_file`): a short `id`, the SHA-256 of its code, the SHA-256 of `<id>/<passcode>`, who made it, the email
+   it is for (optional on the server, lower case; the app asks for it, 2026-12-06), the friend's `name` as the
+   inviter typed it (optional, at most 64 characters, given back by `invitePreview` for the friend's join screen),
+   and when it expires: `hours` on (1 to 168), or **7 days** without it. The app asks for 24 hours. The code (128 random bits, base64url) and the
    passcode (six random digits) are answered once, and only their hashes are kept. At most 5 invites wait per user;
    `invites` lists them and `cancelInvite(id)` stops one.
 2. The phone builds the link: the server part as in an enrollment link (`server`, `fingerprint`, `key`, `address`),
@@ -187,12 +219,40 @@ So the server holds no mail account or password, and nothing it sends can be spo
    from step 2, so it accepts the request without a tap, and marks the contact "not verified" until the two compare
    safety numbers: the link may have been forwarded.
 
-**Why the passcode isn't in the link.** With it in the link, the link alone would be enough, and anywhere the link
-alone ends up (a forwarded message, a link scanner, a chat backup, a screenshot of the QR code) could redeem it. Kept
-apart, the link alone does nothing, and an inviter who wants to can send the two by different ways. The cost is six
-digits to type. When the friend pastes the whole message into the app, it finds both and fills the passcode in. The
-one place the passcode is in the link (`p`) is the QR code the inviter's screen shows face to face: the friend is in
-the room, and scanning it is the whole invite. The server never sees the link, so this is the phones' choice.
+**The passcode is in the link** (`p`) since 2026-12-06 (hen: onboarding must be one tap; nobody should wait for an
+approval or type a code). Until then it went beside the link, so the link alone did nothing. Now the link alone is
+enough, so whoever it reaches first (a forwarded message, a chat backup) can redeem it. What limits that: it works
+once, the app makes it for 24 hours, and the inviter's phone says "<name> joined" with **Remove**:
+`removeInvitedUser(user)` takes out a user who joined by the caller's invite in the last 7 days, as `ptt-server user
+remove` does (`NOT_YOURS` for anyone else). The server never sees the link, so where the passcode goes is the phones'
+choice; the server still checks it, and older apps still send it beside the link.
+
+### Signing back in by a friend's invite
+
+Someone who already has a user here and reinstalls Talk, or has a new phone, signs back in with an **ordinary invite
+from a friend** to their own email (2026-12-06, hen: no note kept on the phone, no code from the owner). The
+inviter's `invites` say `onTalk` for an email that has a user ("Dana is already on Talk"), and `invitePreview` gives
+the friend's phone `account`, that user's display name, so it shows "Welcome back, Dana" instead of the join form
+(only for an invite with an email; not for the inviter's own address). Then (`invite/signin.go`):
+
+1. The phone makes a secret (32 random bytes, the **verifier**) and keeps it, and calls `requestSignIn` with the
+   invite's code and passcode and `challenge`, the base64url SHA-256 of the verifier. The server checks the invite and
+   the passcode as `enrollWithInvite` does, finds the user with the invite's email (`NO_ACCOUNT` when none), and
+   **mails a sign-in link to that user's own email** (`ptt://signin?t=<token>`, its web form
+   `…/signin#t=<token>`), never to an address the phone gives. It answers `SignInSent` with the user and the address
+   partly hidden (`da••@gmail.com`). The link works **once, for an hour** (no longer than the invite), and only its
+   token's hash is kept, **in memory**: a restart means "Send again". Asking again replaces the earlier link of the
+   same invite; 5 links per invite, then `RATE_LIMITED`. `NO_MAIL` when the server can't send mail ("gmail").
+2. Opening the mailed link, the phone that asked calls `completeSignIn` with the token, the verifier and its
+   certificate request. The server checks the token, then that SHA-256(verifier) is the challenge (`OTHER_PHONE`
+   otherwise: the link was opened on another phone, or reached someone else; it still works on the right phone),
+   uses the invite up, enrolls the device as the user (a new device number) and answers as `enrollWithInvite`: the
+   certificate and a pairing token of the inviter.
+3. The phone starts over (`replaceIdentityKey`), which signs the user's other devices out, and pairs with the inviter
+   by the token. Its contacts see the new key and OK it ([messaging.md](messaging.md)).
+
+So the link alone signs nobody in: it needs the phone that holds the verifier, and goes only to the account's email.
+`enrollWithInvite` with a taken email still answers `EMAIL_TAKEN`, for apps from before.
 
 **The user.** The email is the unique part of an invited user: no two users share one, compared in lower case. **No
 email is verified any more**: with an email-bound invite, the email is the one the inviter typed (whoever has the link
@@ -299,6 +359,7 @@ is the `checkAppRelease` mutation (docs/install.md, "App updates").
 | `enrollDevice(input)` | no (`@public`) | the certificate, device number and CA |
 | `renewCertificate(csr, keyProtection)` | yes | a new certificate for the same device |
 | `invitePreview(code)`, `enrollWithInvite(input)` | no (`@public`) | redeeming an invite on a new phone ([Invites](#invites)) |
+| `requestSignIn(input)`, `completeSignIn(input)` | no (`@public`) | signing back in by a friend's invite ([Signing back in](#signing-back-in-by-a-friends-invite)) |
 | `createInvite(email)`, `invites`, `cancelInvite(id)`, `acceptInvite(code)` | yes | making invites, and redeeming one on an enrolled phone |
 | `serverInfo` | yes | `api`, `version`, `caCertificate`, `renewCertificates`, the caller's `deviceNumber`, and `discovery { fingerprint id key addresses }` |
 | `me` | yes | `user`, `deviceNumber`, `deviceName`, `identityKey`, `displayName`, `email`: what the app asks to show "connected" |
@@ -332,6 +393,10 @@ pinned key) at any address. See the client repo's docs.
   "groups_file": "groups.json",                 // optional (default): who is in which group (messaging.md)
   "blob_dir": "blobs",                          // optional (default): clips and attachments, ciphertext
   "blob_days": 30,                              // optional (default): how long they are kept
+  "max_blob_mb": 20480,                         // optional (default): the largest file a phone may upload
+  "media_days": -1,                             // optional (default): days shared media is kept; -1 forever
+  "media_total_gb": 1024,                       // optional (default): all blobs, the least fetched go first
+  "min_free_gb": 10,                            // optional (default): uploads leave this much disk free (-1: off)
   "database_file": "ptt.db",                    // optional (default): prekeys and the message queue
   "queue_days": 30,                             // optional (default): how long an envelope waits for its device
   "admin_addr": "127.0.0.1:8082",               // optional (default), must be loopback
@@ -341,6 +406,7 @@ pinned key) at any address. See the client repo's docs.
   "playground": false,                          // optional: serve the GraphQL playground at /
   "invites": true,                              // optional (default): users may invite friends
   "invites_file": "invites.json",               // optional (default)
+  "admins": ["hen"],                            // optional: users whose phones may send enrollment links for others
   "gmail": { "client_file": "gmail-client.json" } // optional: mail enrollment links (install.md, "Email")
 }
 ```

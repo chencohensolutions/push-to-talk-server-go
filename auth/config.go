@@ -49,6 +49,18 @@ type AppConfig struct {
 	BlobDir string `json:"blob_dir"`
 	// Days a clip or attachment is kept (default 30).
 	BlobDays int `json:"blob_days"`
+	// The largest file a phone may upload, in MB (default 20480): a shared video's original can be gigabytes.
+	MaxBlobMB int64 `json:"max_blob_mb"`
+	// Days shared media (a picture's, video's or file's previews and original, uploaded with ?keep=media) is kept,
+	// encrypted, so whoever asks again gets it without waking the sender's phone. -1, the default: forever, until
+	// media_total_gb needs its room (2026-11-28, hen: "don't use the 1 year, keep forever everything"; it was 30).
+	MediaDays int `json:"media_days"`
+	// Everything the blobs folder may hold, in GB (default 1024; 2026-11-28, hen: "limit the whole server cache data
+	// to 1tb"): past it the oldest files go first, saved calls' tracks never. -1: no bound.
+	MediaTotalGB int64 `json:"media_total_gb"`
+	// The space, in GB, a file upload must leave free on the blobs folder's disk (default 10); an upload that would
+	// leave less is refused 507, so kept originals never fill the server's disk. 0 is the default; -1 doesn't check.
+	MinFreeGB int64 `json:"min_free_gb"`
 	// Days an envelope waits in the queue for a device that doesn't take it (default 30).
 	QueueDays int `json:"queue_days"`
 	// Let enrolled users invite friends (createInvite): one link and its passcode, sent from the inviter's phone,
@@ -57,6 +69,10 @@ type AppConfig struct {
 	Invites *bool `json:"invites"`
 	// The invites waiting to be used (default invites.json).
 	InvitesFile string `json:"invites_file"`
+	// The users (by name, as in users.json) whose phones may make an enrollment link for another user
+	// (createEnrollmentLink): the "Send enrollment link" of a contact's page (docs/authentication.md, "Enrollment
+	// links from an admin's phone"; 2026-12-04, hen). Empty: nobody, only ptt-server enroll-code.
+	Admins []string `json:"admins,omitempty"`
 	// Send enrollment links by email through the Gmail API, with the send-only grant `ptt-server mail-login` keeps
 	// (docs/install.md, "Email"). With it, devices enroll only by a link mailed to their user's address
 	// (docs/authentication.md, "Enrollment by email"); without it, by codes the admin prints.
@@ -76,6 +92,9 @@ type AppConfig struct {
 	AppReleases string `json:"app_releases,omitempty"`
 	// The latest app release seen (default app-release.json).
 	AppReleaseFile string `json:"app_release_file,omitempty"`
+	// Where the server was last seen to be (default addresses.json), so a move while it was off is pushed to the
+	// phones when it starts.
+	AddressesFile string `json:"addresses_file,omitempty"`
 	// Loopback-only listener for the admin GraphQL API (default 127.0.0.1:8082).
 	AdminAddr string `json:"admin_addr"`
 	// Token for the admin API, rewritten on every server start (default admin.token).
@@ -110,6 +129,9 @@ type LiveKitConfig struct {
 	// Days a kept call's streams are held after its recording starts; the hourly sweep then deletes them
 	// (default 7; 2026-11-23, hen).
 	KeepCallDays int `json:"keep_call_days,omitempty"`
+	// Hours a push kept for members who weren't in its talk room is held when not all of them read it (default 24;
+	// 2026-11-25, hen: the talk buffer).
+	TalkBufferHours int `json:"talk_buffer_hours,omitempty"`
 }
 
 // RelayOn says whether LiveKit's relay is on (livekit.relay, default on).
@@ -120,6 +142,9 @@ func (l LiveKitConfig) KeepsCalls() bool { return l.KeepCalls == nil || *l.KeepC
 
 // DefaultMaxCallDevices is livekit.max_call_devices when config.json doesn't say: 32 (2026-11-22, hen; it was 8).
 const DefaultMaxCallDevices = 32
+
+// DefaultTalkBufferHours is livekit.talk_buffer_hours when config.json doesn't say.
+const DefaultTalkBufferHours = 24
 
 // DefaultKeepCallDays is livekit.keep_call_days when config.json doesn't say: a kept call is deleted a week after
 // its recording starts (2026-11-23, hen).
@@ -150,9 +175,14 @@ const (
 	DefaultQueueDays      = 30
 	DefaultBlobDir        = "blobs"
 	DefaultBlobDays       = 30
+	DefaultMaxBlobMB      = 20480
+	DefaultMediaDays      = -1
+	DefaultMediaTotalGB   = 1024
+	DefaultMinFreeGB      = 10
 	DefaultAdminAddr      = "127.0.0.1:8082"
 	DefaultAppReleases    = "chencohensolutions/push-to-talk-kmp"
 	DefaultAppReleaseFile = "app-release.json"
+	DefaultAddressesFile  = "addresses.json"
 	DefaultAdminTokenFile = "admin.token"
 )
 
@@ -181,6 +211,16 @@ func (c AppConfig) UnusedKeys() []string {
 		keys = append(keys, "smtp")
 	}
 	return keys
+}
+
+// IsAdmin says whether user is in config.json's "admins".
+func (c AppConfig) IsAdmin(user string) bool {
+	for _, admin := range c.Admins {
+		if admin == user {
+			return true
+		}
+	}
+	return false
 }
 
 // MailOn says whether the server sends email (config.json "gmail"), and so enrolls devices only by emailed links.
@@ -251,6 +291,18 @@ func (c AppConfig) WithDefaults() AppConfig {
 	if c.BlobDays == 0 {
 		c.BlobDays = DefaultBlobDays
 	}
+	if c.MaxBlobMB == 0 {
+		c.MaxBlobMB = DefaultMaxBlobMB
+	}
+	if c.MediaDays == 0 {
+		c.MediaDays = DefaultMediaDays
+	}
+	if c.MediaTotalGB == 0 {
+		c.MediaTotalGB = DefaultMediaTotalGB
+	}
+	if c.MinFreeGB == 0 {
+		c.MinFreeGB = DefaultMinFreeGB
+	}
 	if c.GroupsFile == "" {
 		c.GroupsFile = DefaultGroupsFile
 	}
@@ -268,6 +320,9 @@ func (c AppConfig) WithDefaults() AppConfig {
 	}
 	if c.AppReleaseFile == "" {
 		c.AppReleaseFile = DefaultAppReleaseFile
+	}
+	if c.AddressesFile == "" {
+		c.AddressesFile = DefaultAddressesFile
 	}
 	if c.AdminAddr == "" {
 		c.AdminAddr = DefaultAdminAddr

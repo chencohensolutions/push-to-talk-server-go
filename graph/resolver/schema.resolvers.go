@@ -61,6 +61,30 @@ func (r *mutationResolver) CreateLinkCode(ctx context.Context) (*model.LinkCode,
 	return &model.LinkCode{Code: code, ExpiresAt: expiresAt}, nil
 }
 
+// CreateEnrollmentLink is the resolver for the createEnrollmentLink field.
+func (r *mutationResolver) CreateEnrollmentLink(ctx context.Context, user string) (*model.LinkCode, error) {
+	d, err := r.caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if r.IsAdmin == nil || !r.IsAdmin(d.User) {
+		return nil, coded(CodeNotAdmin, "only the server's admins (config.json \"admins\") make enrollment links for others")
+	}
+	if r.Enrollment == nil {
+		return nil, fmt.Errorf("enrollment isn't set up on this server")
+	}
+	target := r.Users.Find(user)
+	if target == nil {
+		return nil, coded(CodeUnknownUser, "no user %q on this server", user)
+	}
+	code, expiresAt, ok := r.Enrollment.Codes.CreateByAdmin(target.Name)
+	if !ok {
+		return nil, coded(CodeRateLimited, "%d enrollment links for %s are waiting already: use one, or wait 10 minutes", enroll.MaxAdminCodes, target.Name)
+	}
+	log.Printf("Enrollment link: device %d of %s made a code for %s", d.Number, d.User, target.Name)
+	return &model.LinkCode{Code: code, ExpiresAt: expiresAt}, nil
+}
+
 // RenewCertificate is the resolver for the renewCertificate field.
 func (r *mutationResolver) RenewCertificate(ctx context.Context, csr string, keyProtection model.KeyProtection) (model.EnrollDeviceResult, error) {
 	der, err := base64.StdEncoding.DecodeString(csr)
@@ -81,6 +105,22 @@ func (r *mutationResolver) RenewCertificate(ctx context.Context, csr string, key
 	log.Printf("Renewed the certificate of %q for user %s: %s replaces %s, until %s", device.Name, device.User,
 		device.Serial, serial, device.ExpiresAt.Format("2006-01-02"))
 	return r.enrolledDevice(enrolled), nil
+}
+
+// DeleteAccount is the resolver for the deleteAccount field.
+func (r *mutationResolver) DeleteAccount(ctx context.Context) (bool, error) {
+	user := auth.FromContext(ctx)
+	if user == nil || r.device(ctx).DeviceNumber == 0 {
+		return false, coded(CodeNotEnrolled, "only an enrolled device can delete its account")
+	}
+	if r.DeleteUser == nil {
+		return false, fmt.Errorf("deleting accounts isn't available")
+	}
+	if err := r.DeleteUser(user.Name); err != nil {
+		log.Printf("Deleting the account of %s failed: %v", user.Name, err)
+		return false, fmt.Errorf("deleting the account failed")
+	}
+	return true, nil
 }
 
 // EnrollmentPreview is the resolver for the enrollmentPreview field.
@@ -119,14 +159,16 @@ func (r *queryResolver) Me(ctx context.Context) (*model.Me, error) {
 	}
 	device := r.device(ctx)
 	me := &model.Me{User: user.Name, DeviceNumber: device.DeviceNumber, DeviceName: device.Name,
-		PresenceVisible: !user.PresenceHidden, PushRegistered: device.FCMToken != "",
+		PresenceVisible: !user.PresenceHidden, HearVisible: !user.HearHidden, PushRegistered: device.FCMToken != "",
 		NotificationsEnabled: device.NotificationsEnabled}
 	if current := r.Users.Find(user.Name); current != nil {
 		me.PresenceVisible = !current.PresenceHidden
+		me.HearVisible = !current.HearHidden
 		me.IdentityKey = encodeOrNil(current.IdentityKey)
 		me.DisplayName = nonEmpty(current.DisplayName)
 		me.Email = nonEmpty(current.Email)
 	}
+	me.Admin = r.IsAdmin != nil && r.IsAdmin(user.Name)
 	return me, nil
 }
 

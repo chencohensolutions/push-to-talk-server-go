@@ -16,6 +16,7 @@ import (
 	"github.com/chencohensolutions/push-to-talk-server-go/auth"
 	"github.com/chencohensolutions/push-to-talk-server-go/contacts"
 	"github.com/chencohensolutions/push-to-talk-server-go/graph/model"
+	"github.com/chencohensolutions/push-to-talk-server-go/invite"
 	"github.com/chencohensolutions/push-to-talk-server-go/livekit"
 	pb "github.com/chencohensolutions/push-to-talk-server-go/proto/pttv1"
 	"github.com/chencohensolutions/push-to-talk-server-go/relay"
@@ -94,10 +95,22 @@ func (r *mutationResolver) ReplaceIdentityKey(ctx context.Context, identityKey s
 	if err != nil {
 		return false, err
 	}
+	// Starting over signs out the user's other devices (2026-12-04, hen): they hold keys under the old identity key,
+	// which can't work after it. Before, this was refused until an admin revoked them, which left a phone that was
+	// reinstalled (its old install gone without a word to the server) stuck. Any device of the user may already
+	// revoke the others (revokeMyDevice), so this gives nothing new away.
+	revoked := 0
 	for n := range active {
-		if n != d.Number {
-			return false, coded(CodeOtherDevicesActive, "device %d of %s still has keys under the old identity key: revoke it first", n, d.User)
+		if n == d.Number {
+			continue
 		}
+		if err := r.revokeOwnDevice(d, n); err != nil {
+			return false, err
+		}
+		revoked++
+	}
+	if revoked > 0 {
+		r.Relay.Revoked(d.User) // their /ws close, their keys and queues go
 	}
 	changed, err := r.Users.SetIdentityKey(d.User, key, true, r.Now())
 	if err != nil || !changed {
@@ -128,16 +141,8 @@ func (r *mutationResolver) RevokeMyDevice(ctx context.Context, deviceNumber int)
 	if !slices.Contains(r.Relay.EnrolledDevices(d.User), deviceNumber) {
 		return model.RevokeMyDeviceResultNotFound, nil
 	}
-	for _, device := range r.Enrollment.Registry.List(d.User) {
-		if device.DeviceNumber != deviceNumber || r.Enrollment.Registry.IsRevoked(device.Serial) {
-			continue
-		}
-		// Every certificate of that device: what it renewed and what renewed it.
-		if _, err := r.Enrollment.Registry.RevokeDevice(device.Serial, r.Now().UTC()); err != nil {
-			return "", err
-		}
-		log.Printf("Device %d of %s revoked device %d (%q, serial %s)", d.Number, d.User, deviceNumber, device.Name, device.Serial)
-		break
+	if err := r.revokeOwnDevice(d, deviceNumber); err != nil {
+		return "", err
 	}
 	r.Relay.Revoked(d.User) // its /ws closes, its keys and queue go
 	return model.RevokeMyDeviceResultRevoked, nil
@@ -188,6 +193,29 @@ func (r *mutationResolver) ConfirmPair(ctx context.Context, user string) (model.
 		r.Relay.Announce(pb.Envelope_PAIRED, d.User, nil, user)
 	}
 	return model.PairStatePaired, nil
+}
+
+// RequestPair is the resolver for the requestPair field.
+func (r *mutationResolver) RequestPair(ctx context.Context, user string) (*model.PairingToken, error) {
+	d, err := r.caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if r.Users.Find(user) == nil || user == d.User {
+		return nil, refusal(relay.UnknownUser)
+	}
+	if r.Relay.Book.Blocked(d.User, user) {
+		return nil, refusal(relay.Blocked)
+	}
+	token, expires, err := r.Relay.Book.NewRequestToken(user, d.User)
+	if errors.Is(err, contacts.ErrTooManyRequests) {
+		return nil, coded(CodeRateLimited, "%v", err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	log.Printf("%s asked to pair with %s by email", d.User, user)
+	return &model.PairingToken{Token: token, ExpiresAt: expires}, nil
 }
 
 // Unpair is the resolver for the unpair field.
@@ -315,6 +343,30 @@ func (r *queryResolver) Contacts(ctx context.Context) ([]*model.Contact, error) 
 		result = append(result, contact)
 	}
 	return result, nil
+}
+
+// UserByEmail is the resolver for the userByEmail field.
+func (r *queryResolver) UserByEmail(ctx context.Context, email string) (*model.FoundUser, error) {
+	d, err := r.caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !r.emailLookups.allow(d.User, r.Now()) {
+		return nil, coded(CodeRateLimited, "too many lookups: wait a minute")
+	}
+	address, err := invite.NormalizeEmail(email)
+	if err != nil {
+		return nil, nil
+	}
+	found := r.Users.FindByEmail(address)
+	if found == nil || found.Name == d.User {
+		return nil, nil
+	}
+	return &model.FoundUser{
+		User:        found.Name,
+		DisplayName: nonEmpty(found.DisplayName),
+		Paired:      r.Relay.Book.Paired(d.User, found.Name),
+	}, nil
 }
 
 // Blocked is the resolver for the blocked field.

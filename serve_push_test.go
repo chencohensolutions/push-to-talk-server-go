@@ -20,7 +20,9 @@ import (
 	"time"
 
 	"github.com/chencohensolutions/push-to-talk-server-go/auth"
+	"github.com/chencohensolutions/push-to-talk-server-go/discovery"
 	pb "github.com/chencohensolutions/push-to-talk-server-go/proto/pttv1"
+	"github.com/chencohensolutions/push-to-talk-server-go/push"
 	"github.com/chencohensolutions/push-to-talk-server-go/store"
 	"github.com/coder/websocket"
 )
@@ -247,11 +249,11 @@ func TestAnOfflineDeviceIsWokenByPush(t *testing.T) {
 		m := fcm.next(t)
 		got[m.Token] = m
 	}
-	if m := got["dana-token"]; len(m.Data) != 1 || m.Data["kind"] != "message" || m.Android.Priority != "HIGH" ||
+	if m := got["dana-token"]; len(m.Data) != 2 || m.Data["where"] == "" || m.Data["kind"] != "message" || m.Android.Priority != "HIGH" ||
 		m.Android.TTL != "" || m.Android.CollapseKey != "message" {
 		t.Fatalf("dana's push: %+v", m)
 	}
-	if m := got["tablet-token"]; len(m.Data) != 1 || m.Data["kind"] != "sync" || m.Android.Priority != "NORMAL" ||
+	if m := got["tablet-token"]; len(m.Data) != 2 || m.Data["where"] == "" || m.Data["kind"] != "sync" || m.Android.Priority != "NORMAL" ||
 		m.Android.TTL != "86400s" || m.Android.CollapseKey != "sync" {
 		t.Fatalf("the tablet's push: %+v", m)
 	}
@@ -486,4 +488,180 @@ func TestPresence(t *testing.T) {
 			t.Fatalf("a presence frame while dana hides: %v", f)
 		}
 	}
+}
+
+// Opening a chat warms the other phone (2026-11-24, hen): a "warm" push at high priority where notifications are on,
+// kept 60 seconds, for the other user only (the sender's own devices get a sync at most); normal priority with
+// notifications off.
+func TestAWarmPushIsHighPriorityAndShort(t *testing.T) {
+	env, fcm := newPushEnv(t)
+	_, henTablet, danaPhone, henSocket, tabletSocket, danaSocket := pushedPair(t, env)
+	env.registerPush(t, danaPhone, "dana-token", true)
+	env.registerPush(t, henTablet, "tablet-token", true)
+	env.closeSocket(t, danaSocket, danaPhone)
+	env.closeSocket(t, tabletSocket, henTablet)
+	henSocket.sendKind(t, pb.PushKind_PUSH_WARM, dev(danaPhone), dev(henTablet))
+	got := map[string]fcmMessage{}
+	for range 2 {
+		m := fcm.next(t)
+		got[m.Token] = m
+	}
+	if m := got["dana-token"]; len(m.Data) != 2 || m.Data["where"] == "" || m.Data["kind"] != "warm" || m.Android.Priority != "HIGH" ||
+		m.Android.TTL != "60s" || m.Android.CollapseKey != "warm" {
+		t.Fatalf("dana's warm push: %+v", m)
+	}
+	if m := got["tablet-token"]; m.Data["kind"] != "sync" || m.Android.Priority != "NORMAL" {
+		t.Fatalf("hen's own tablet: %+v", m)
+	}
+
+	// Notifications off: normal priority.
+	time.Sleep(pushWindow + 50*time.Millisecond)
+	env.registerPush(t, danaPhone, "dana-token", false)
+	henSocket.sendKind(t, pb.PushKind_PUSH_WARM, dev(danaPhone), dev(henTablet))
+	for range 2 {
+		if m := fcm.next(t); m.Token == "dana-token" && (m.Data["kind"] != "warm" || m.Android.Priority != "NORMAL") {
+			t.Fatalf("a warm push with notifications off: %+v", m)
+		}
+	}
+}
+
+// Who can hear you (2026-11-25, hen): a phone says whether its user can hear talk now (HearState); contacts get it in
+// Presence (a frame when it changes, and the presence query), unless the user hides it (setHearVisible).
+func TestCanHear(t *testing.T) {
+	env := newTestEnv(t)
+	henPhone, _, danaPhone, henSocket, _, danaSocket := pushedPair(t, env)
+	hearOf := func(p *phone, user string) string {
+		t.Helper()
+		r := env.graphql(t, p.client, `query($u: [String!]!) { presence(users: $u) { user hear } }`, map[string]any{"u": []string{user}})
+		var out []struct{ Hear *string }
+		if err := json.Unmarshal(r.Data["presence"], &out); err != nil || len(out) != 1 {
+			t.Fatalf("presence: %s %+v", r.Data["presence"], r.Errors)
+		}
+		if out[0].Hear == nil {
+			return ""
+		}
+		return *out[0].Hear
+	}
+	if got := hearOf(danaPhone, "hen"); got != "" {
+		t.Fatalf("not said yet: %q", got)
+	}
+	henSocket.write(t, &pb.Frame{Kind: &pb.Frame_HearState{HearState: &pb.HearState{Hear: pb.Hear_HEAR_DND}}})
+	if f := danaSocket.next(t, "presence").GetPresence(); f.User != "hen" || !f.Online || f.Hear != pb.Hear_HEAR_DND {
+		t.Fatalf("the can-hear frame: %v", f)
+	}
+	if got := hearOf(danaPhone, "hen"); got != "DND" {
+		t.Fatalf("hen in Do Not Disturb: %q", got)
+	}
+	// The same again sends nothing; a change does.
+	henSocket.write(t, &pb.Frame{Kind: &pb.Frame_HearState{HearState: &pb.HearState{Hear: pb.Hear_HEAR_DND}}})
+	henSocket.write(t, &pb.Frame{Kind: &pb.Frame_HearState{HearState: &pb.HearState{Hear: pb.Hear_HEAR_SILENT}}})
+	if f := danaSocket.next(t, "presence").GetPresence(); f.Hear != pb.Hear_HEAR_SILENT {
+		t.Fatalf("silent: %v", f)
+	}
+
+	// hen hides it: the query shows nothing, and no frame goes for a change.
+	r := env.graphql(t, henPhone.client, `mutation { setHearVisible(visible: false) }`, nil)
+	if string(r.Data["setHearVisible"]) != "false" {
+		t.Fatalf("setHearVisible: %+v", r)
+	}
+	if r := env.graphql(t, henPhone.client, `{ me { hearVisible } }`, nil); string(r.Data["me"]) != `{"hearVisible":false}` {
+		t.Fatalf("me: %s", r.Data["me"])
+	}
+	if got := hearOf(danaPhone, "hen"); got != "" {
+		t.Fatalf("hidden: %q", got)
+	}
+	henSocket.write(t, &pb.Frame{Kind: &pb.Frame_HearState{HearState: &pb.HearState{Hear: pb.Hear_HEAR_OK}}})
+	time.Sleep(200 * time.Millisecond)
+	for len(danaSocket.frames) > 0 {
+		if f := <-danaSocket.frames; kindOf(f) == "presence" {
+			t.Fatalf("a can-hear frame while hen hides it: %v", f)
+		}
+	}
+}
+
+// Every push says where the server is, sealed for its phones; when the server moves, every phone is pushed "moved",
+// connected or not, and the addresses are kept for the next start.
+func TestPushesSayWhereTheServerIs(t *testing.T) {
+	env, fcm := newPushEnv(t)
+	_, henTablet, danaPhone, henSocket, tabletSocket, danaSocket := pushedPair(t, env)
+	env.registerPush(t, danaPhone, "dana-token", true)
+	env.registerPush(t, henTablet, "tablet-token", true)
+	opens := func(m fcmMessage) string {
+		t.Helper()
+		sealed, err := base64.StdEncoding.DecodeString(m.Data["where"])
+		if err != nil {
+			t.Fatalf("where: %v", err)
+		}
+		r, err := discovery.Open(sealed, env.found.fingerprint)
+		if err != nil {
+			t.Fatalf("where doesn't open with the server's fingerprint: %v", err)
+		}
+		return fmt.Sprint(r.Addresses)
+	}
+
+	// A message's push (the tablet, connected, takes it over /ws).
+	env.closeSocket(t, danaSocket, danaPhone)
+	henSocket.sendKind(t, pb.PushKind_PUSH_MESSAGE, dev(danaPhone), dev(henTablet))
+	tabletSocket.envelope(t)
+	if m, now := fcm.next(t), fmt.Sprint(env.found.publisher.Current()); m.Token != "dana-token" || opens(m) != now {
+		t.Fatalf("the push's addresses: %s, the server's %s", opens(m), now)
+	}
+
+	// The server moved: both phones are told, the tablet while connected too.
+	moved := []string{"https://198.51.100.9:56400", "https://192.168.1.9:56400"}
+	env.found.publisher.Changed(moved, true)
+	got := map[string]fcmMessage{}
+	for range 2 {
+		m := fcm.next(t)
+		got[m.Token] = m
+	}
+	for _, token := range []string{"dana-token", "tablet-token"} {
+		if m := got[token]; m.Data["kind"] != "moved" || m.Android.Priority != "NORMAL" || m.Android.TTL != "604800s" ||
+			m.Android.CollapseKey != "moved" || opens(m) == "" {
+			t.Fatalf("%s's moved push: %+v", token, m)
+		}
+	}
+
+	// The addresses are kept for the next start, which reads them back.
+	kept, err := os.ReadFile(env.adminConfig.AddressesFile)
+	if err != nil || !strings.Contains(string(kept), "198.51.100.9") {
+		t.Fatalf("addresses.json: %s %v", kept, err)
+	}
+	again := &serverDiscovery{fingerprint: env.found.fingerprint, publisher: &discovery.Publisher{}}
+	again.tellPhones(env.adminConfig, push.New(nil, env.enrollment.Registry, nil))
+	if fmt.Sprint(again.publisher.Kept) != fmt.Sprint(moved) {
+		t.Fatalf("read back: %v", again.publisher.Kept)
+	}
+
+	// A change that isn't a move (only an IPv6 address) is kept, and pushes nothing.
+	env.found.publisher.Changed(append(moved, "https://[2001:db8::9]:56400"), false)
+	fcm.none(t, 200*time.Millisecond)
+}
+
+// Main's test build (2026-12-12, hen: "update only my phone"): only devices that registered as test builds are pushed
+// app_update, by `ptt-server app-update --test-build` (pushTestBuild); renewing keeps the flag.
+func TestOnlyTestBuildsArePushedForMainsBuild(t *testing.T) {
+	env, fcm := newPushEnv(t)
+	_, henTablet, danaPhone, _, _, _ := pushedPair(t, env)
+	env.registerPush(t, danaPhone, "dana-token", true)
+	if r := env.graphql(t, henTablet.client, `mutation { registerPush(token: "tablet-token", notificationsEnabled: true, testBuild: true) }`, nil); len(r.Errors) > 0 {
+		t.Fatalf("registerPush with testBuild: %+v", r.Errors)
+	}
+	var data struct {
+		PushTestBuild int `json:"pushTestBuild"`
+	}
+	if err := adminQuery(env.adminConfig, `mutation { pushTestBuild }`, nil, &data); err != nil || data.PushTestBuild != 1 {
+		t.Fatalf("pushTestBuild = %d, %v; want 1", data.PushTestBuild, err)
+	}
+	if m := fcm.next(t); m.Token != "tablet-token" || m.Data["kind"] != "app_update" || m.Android.TTL != "86400s" {
+		t.Fatalf("the test build's push: %+v", m)
+	}
+	fcm.none(t, 300*time.Millisecond)
+
+	// Registering again without testBuild (an installed release build) takes the tablet out.
+	env.registerPush(t, henTablet, "tablet-token", true)
+	if err := adminQuery(env.adminConfig, `mutation { pushTestBuild }`, nil, &data); err != nil || data.PushTestBuild != 0 {
+		t.Fatalf("pushTestBuild after a release registration = %d, %v; want 0", data.PushTestBuild, err)
+	}
+	fcm.none(t, 300*time.Millisecond)
 }

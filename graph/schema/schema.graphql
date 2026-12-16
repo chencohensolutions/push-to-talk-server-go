@@ -46,6 +46,11 @@ type Me {
   displayName: String
   "The email the user joined with by an invite (the one the inviter typed, or for an invite to anyone the one they gave, unverified); null otherwise."
   email: String
+  """
+  The user is in the server's config.json "admins": its phones may make enrollment links for other users
+  (createEnrollmentLink), and show Send enrollment link on a contact's page.
+  """
+  admin: Boolean!
 }
 
 type Mutation {
@@ -58,6 +63,14 @@ type Mutation {
   """
   createLinkCode: LinkCode!
   """
+  A one-time enrollment code for another user, by name (docs/authentication.md, "Enrollment links from an admin's
+  phone"): the same kind of code as ptt-server enroll-code makes, valid 10 minutes, which the admin's phone shares as
+  an enrollment link (Send enrollment link on a contact's page), to re-enroll someone whose phone was reset. Only for
+  users in config.json's "admins" (Me.admin): NOT_ADMIN otherwise. UNKNOWN_USER for a user the server doesn't have;
+  RATE_LIMITED with 3 waiting for that user. Never mailed, even with "gmail" in config.json.
+  """
+  createEnrollmentLink(user: String!): LinkCode!
+  """
   Renews the calling device's certificate (serverInfo.renewCertificates): a new certificate for a new key, for the same
   user and device, with the same device number. The old certificate works until the new one is first used, and is
   then revoked. A device renews in the last 30 days of its certificate (expiresAt). NOT_ENROLLED for a certificate
@@ -65,6 +78,13 @@ type Mutation {
   same certificate.
   """
   renewCertificate(csr: String!, keyProtection: KeyProtection!): EnrollDeviceResult!
+  """
+  Deletes the caller's own account (docs/authentication.md, "Deleting an account"), as ptt-server user remove does:
+  the user, all their devices (revoked, their sockets closed), keys, queued envelopes, pairs, blocks, group places,
+  pending invites, and every encrypted blob they made (clips, voice messages, shared files, their streams in saved
+  calls). The phone wipes itself after. NOT_ENROLLED for a certificate made outside enrollment.
+  """
+  deleteAccount: Boolean!
 }
 
 input EnrollDeviceInput {

@@ -22,6 +22,8 @@ type pendingCode struct {
 	ExpiresAt time.Time
 	// Made by a phone of User (createLinkCode), not by the admin.
 	Link bool
+	// Made by an admin's phone for User (createEnrollmentLink).
+	ByAdmin bool
 }
 
 // CodeStore holds one-time enrollment codes in memory, keyed by the SHA-256 of the normalized code
@@ -60,6 +62,28 @@ func (s *CodeStore) CreateLink(user string) (code string, expiresAt time.Time, o
 		return "", time.Time{}, false
 	}
 	code, expiresAt = s.add(pendingCode{User: user, ExpiresAt: s.now().Add(CodeTTL), Link: true})
+	return code, expiresAt, true
+}
+
+// MaxAdminCodes is how many codes an admin's phones may have waiting at once for one user (CreateByAdmin).
+const MaxAdminCodes = 3
+
+// CreateByAdmin returns a new code for user made by an admin's phone (createEnrollmentLink). ok is false when user
+// already has MaxAdminCodes of them waiting.
+func (s *CodeStore) CreateByAdmin(user string) (code string, expiresAt time.Time, ok bool) {
+	s.mu.Lock()
+	s.removeExpired()
+	waiting := 0
+	for _, p := range s.codes {
+		if p.User == user && p.ByAdmin {
+			waiting++
+		}
+	}
+	s.mu.Unlock()
+	if waiting >= MaxAdminCodes {
+		return "", time.Time{}, false
+	}
+	code, expiresAt = s.add(pendingCode{User: user, ExpiresAt: s.now().Add(CodeTTL), ByAdmin: true})
 	return code, expiresAt, true
 }
 

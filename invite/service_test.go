@@ -24,7 +24,7 @@ func TestTenWrongPasscodesEndTheInvite(t *testing.T) {
 	users, _ := auth.OpenUsers(filepath.Join(dir, "users.json"))
 	users.Add("hen", c.t)
 	s := NewService(store, users, nil, nil, c.now)
-	invite, code, passcode, err := s.Create("hen", "")
+	invite, code, passcode, err := s.Create("hen", "", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
