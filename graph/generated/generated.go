@@ -204,6 +204,7 @@ type ComplexityRoot struct {
 		Unblock              func(childComplexity int, user string) int
 		Unpair               func(childComplexity int, user string) int
 		UploadPrekeys        func(childComplexity int, input model.UploadPrekeysInput) int
+		WatchArrival         func(childComplexity int, peer *string, group *string, on bool) int
 	}
 
 	OwnDevice struct {
@@ -363,6 +364,7 @@ type MutationResolver interface {
 	Unpair(ctx context.Context, user string) (bool, error)
 	Block(ctx context.Context, user string) (bool, error)
 	Unblock(ctx context.Context, user string) (bool, error)
+	WatchArrival(ctx context.Context, peer *string, group *string, on bool) (bool, error)
 	RegisterPush(ctx context.Context, token *string, notificationsEnabled bool, testBuild *bool) (bool, error)
 	SetPresenceVisible(ctx context.Context, visible bool) (bool, error)
 	SetHearVisible(ctx context.Context, visible bool) (bool, error)
@@ -1250,6 +1252,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.UploadPrekeys(childComplexity, args["input"].(model.UploadPrekeysInput)), true
+	case "Mutation.watchArrival":
+		if e.ComplexityRoot.Mutation.WatchArrival == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_watchArrival_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.WatchArrival(childComplexity, args["peer"].(*string), args["group"].(*string), args["on"].(bool)), true
 
 	case "OwnDevice.current":
 		if e.ComplexityRoot.OwnDevice.Current == nil {
@@ -2262,6 +2275,16 @@ extend type Mutation {
   block(user: String!): Boolean!
   "Takes the block of user away. False if there was none."
   unblock(user: String!): Boolean!
+  """
+  "Tell me when" › It arrives, on the server (2026-12-17; docs/messaging.md, "Arrival watches"): on sets, or renews,
+  the calling device's one-time watch on peer (a contact) or group (one of the two); false cancels it. Once some
+  device of peer, or of every other member of group, has taken the newest message the caller's user queued there
+  (acknowledged it: expired or revoked doesn't count), the server queues an ARRIVED envelope for this device alone and
+  wakes it with a message push, and the watch is gone. Already taken: told at once. Nothing sent yet: it waits for the
+  next one. Setting refuses what a Send would: UNKNOWN_USER, BLOCKED, NOT_PAIRED, NOT_MEMBER; TOO_MANY_WATCHES past
+  500 a device. Kept in ptt.db; dropped after queue_days. True when set or cancelled.
+  """
+  watchArrival(peer: String, group: String, on: Boolean!): Boolean!
 }
 
 input UploadPrekeysInput {
@@ -3898,6 +3921,36 @@ func (ec *executionContext) field_Mutation_uploadPrekeys_args(ctx context.Contex
 		return nil, err
 	}
 	args["input"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_watchArrival_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "peer",
+		func(ctx context.Context, v any) (*string, error) {
+			return ec.unmarshalOString2ᚖstring(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["peer"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "group",
+		func(ctx context.Context, v any) (*string, error) {
+			return ec.unmarshalOString2ᚖstring(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["group"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "on",
+		func(ctx context.Context, v any) (bool, error) {
+			return ec.unmarshalNBoolean2bool(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["on"] = arg2
 	return args, nil
 }
 
@@ -7043,6 +7096,50 @@ func (ec *executionContext) fieldContext_Mutation_unblock(ctx context.Context, f
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Mutation_unblock_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_watchArrival(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_watchArrival(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().WatchArrival(ctx, fc.Args["peer"].(*string), fc.Args["group"].(*string), fc.Args["on"].(bool))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_watchArrival(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_watchArrival_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -12455,6 +12552,13 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 		case "unblock":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_unblock(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "watchArrival":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_watchArrival(ctx, field)
 			})
 			if out.Values[i] == graphql.Null {
 				out.Invalids++

@@ -73,7 +73,7 @@ func Open(path string) (*Store, error) {
 	}
 	// One connection: writes are serialised anyway, and every caller reads its rows to the end before the next query.
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(schema); err != nil {
+	if _, err := db.Exec(schema + arrivalsSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
@@ -309,6 +309,11 @@ type Queued struct {
 	To       Device
 	ID       string
 	Envelope []byte
+	// The user whose device sent it, and its conversation ("" one to one, else the group's id), when a device sent
+	// it to another user: kept as the newest of that sender's for To (arrivals). Empty for what the server makes and
+	// for copies to the sender's own devices.
+	Sender string
+	Conv   string
 }
 
 // QueueFull is Enqueue refusing: Device's queue already holds the most envelopes or bytes it may.
@@ -351,6 +356,11 @@ func (s *Store) Enqueue(envelopes []Queued, limits Limits, now time.Time) error 
 			e.To.User, e.To.Number, e.ID, e.Envelope, now.UnixMilli()); err != nil {
 			return err
 		}
+		if e.Sender != "" && e.Sender != e.To.User {
+			if err := recordArrival(tx, e, now); err != nil {
+				return err
+			}
+		}
 	}
 	return tx.Commit()
 }
@@ -382,19 +392,30 @@ func (s *Store) After(ctx context.Context, d Device, seq int64, limit int) ([]Ro
 }
 
 // Ack deletes the envelopes with ids from d's queue. An id that isn't there (already acknowledged, or another
-// device's) is passed over.
-func (s *Store) Ack(d Device, ids []string) error {
+// device's) is passed over. It answers the senders and conversations whose newest envelope for d this took
+// (arrivals), so their watches are looked at.
+func (s *Store) Ack(d Device, ids []string) ([]Taken, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer tx.Rollback()
+	var taken []Taken
 	for _, id := range ids {
-		if _, err := tx.Exec(`DELETE FROM queue WHERE user = ? AND device = ? AND id = ?`, d.User, d.Number, id); err != nil {
-			return err
+		r, err := tx.Exec(`DELETE FROM queue WHERE user = ? AND device = ? AND id = ?`, d.User, d.Number, id)
+		if err != nil {
+			return nil, err
 		}
+		if n, _ := r.RowsAffected(); n == 0 {
+			continue
+		}
+		t, err := takeArrival(tx, d, id)
+		if err != nil {
+			return nil, err
+		}
+		taken = append(taken, t...)
 	}
-	return tx.Commit()
+	return taken, tx.Commit()
 }
 
 // QueueLength is how many envelopes wait for d.
@@ -404,17 +425,29 @@ func (s *Store) QueueLength(d Device) (int, error) {
 	return n, err
 }
 
-// ForgetQueue deletes d's queue (a revoked device), or every queue of d.User when d.Number is 0.
+// ForgetQueue deletes d's queue (a revoked device), or every queue of d.User when d.Number is 0, with what the
+// device's arrivals and arrival watches kept: a revoked device's envelopes don't arrive, and it waits for nothing.
 func (s *Store) ForgetQueue(d Device) error {
 	where, args := deviceWhere(d)
-	_, err := s.db.Exec(`DELETE FROM queue WHERE `+where, args...)
-	return err
+	for _, table := range []string{"queue", "arrivals", "watches"} {
+		if _, err := s.db.Exec(`DELETE FROM `+table+` WHERE `+where, args...); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// Expire deletes the envelopes queued before before, and says how many.
+// Expire deletes the envelopes queued before before, and says how many; the arrivals and arrival watches older than
+// that go too (what they were about has been taken or has expired with it).
 func (s *Store) Expire(before time.Time) (int64, error) {
 	r, err := s.db.Exec(`DELETE FROM queue WHERE created_at < ?`, before.UnixMilli())
 	if err != nil {
+		return 0, err
+	}
+	if _, err := s.db.Exec(`DELETE FROM arrivals WHERE at < ?`, before.UnixMilli()); err != nil {
+		return 0, err
+	}
+	if _, err := s.db.Exec(`DELETE FROM watches WHERE created_at < ?`, before.UnixMilli()); err != nil {
 		return 0, err
 	}
 	return r.RowsAffected()

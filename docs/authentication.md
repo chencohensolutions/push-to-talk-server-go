@@ -365,6 +365,7 @@ is the `checkAppRelease` mutation (docs/install.md, "App updates").
 | `me` | yes | `user`, `deviceNumber`, `deviceName`, `identityKey`, `displayName`, `email`: what the app asks to show "connected" |
 | `uploadPrekeys`, `prekeyCount`, `prekeyBundles`, `replaceIdentityKey` | yes | keys ([messaging.md](messaging.md)) |
 | `pairingToken`, `confirmPair`, `unpair`, `block`, `unblock`, `contacts`, `blocked`, `devices` | yes | pairing and contacts ([messaging.md](messaging.md)) |
+| `watchArrival(peer, group, on)` | yes | "Tell me when" › It arrives, told by the server ([messaging.md](messaging.md), "Arrival watches") |
 
 The keys and pairing fields need an enrolled device (`NOT_ENROLLED` for a certificate made outside enrollment).
 

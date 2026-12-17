@@ -241,9 +241,12 @@ func (r *Relay) read(ctx context.Context, c *conn) error {
 				return err
 			}
 		case *pb.Frame_Ack:
-			if err := r.Store.Ack(c.device, f.Ack.GetIds()); err != nil {
+			taken, err := r.Store.Ack(c.device, f.Ack.GetIds())
+			if err != nil {
 				log.Printf("/ws: acknowledging for device %d of %s: %v", c.device.Number, c.device.User, err)
 			}
+			// What the device took may be what an arrival watch waits for.
+			r.arrivalsTaken(c.device.User, taken)
 		case *pb.Frame_Ping:
 			if err := c.send(ctx, &pb.Frame{Kind: &pb.Frame_Pong{Pong: &pb.Pong{Id: f.Ping.GetId()}}}); err != nil {
 				return err
