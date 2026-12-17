@@ -189,6 +189,11 @@ const (
 	// left, removed someone, deleted it), so the phone fetches the groups query again. ciphertext is empty. It only
 	// says the server's list changed: who is in a group is what the owner's devices said, end to end.
 	Envelope_GROUP_CHANGED Envelope_Type = 7
+	// Made by the server, to the one device that set an arrival watch (watchArrival; docs/messaging.md, "Arrival
+	// watches"): what its user sent the other side has been taken there. One to one sender_user is the contact; for a
+	// group sender_user is empty and group is set. ciphertext is empty. Pushed as PUSH_MESSAGE ("message"): the phone
+	// shows "Tell me when"'s notification.
+	Envelope_ARRIVED Envelope_Type = 8
 )
 
 // Enum value maps for Envelope_Type.
@@ -202,6 +207,7 @@ var (
 		5: "IDENTITY_KEY_CHANGED",
 		6: "PAIRED",
 		7: "GROUP_CHANGED",
+		8: "ARRIVED",
 	}
 	Envelope_Type_value = map[string]int32{
 		"TYPE_UNSPECIFIED":     0,
@@ -212,6 +218,7 @@ var (
 		"IDENTITY_KEY_CHANGED": 5,
 		"PAIRED":               6,
 		"GROUP_CHANGED":        7,
+		"ARRIVED":              8,
 	}
 )
 
@@ -790,7 +797,8 @@ type Envelope struct {
 	// In a Send only, optional: the registration id the sender's session has for this device (from prekeyBundles).
 	// When it isn't the device's current one, the Send is refused STALE_DEVICES. 0 skips the check.
 	RecipientRegistrationId uint32 `protobuf:"varint,10,opt,name=recipient_registration_id,json=recipientRegistrationId,proto3" json:"recipient_registration_id,omitempty"`
-	// Set by the server: the group a SENDER_KEY_MESSAGE was sent to (a group Send), or that a GROUP_CHANGED is about.
+	// Set by the server: the group a SENDER_KEY_MESSAGE was sent to (a group Send), or that a GROUP_CHANGED or an
+	// ARRIVED is about.
 	Group         string `protobuf:"bytes,11,opt,name=group,proto3" json:"group,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2083,7 +2091,7 @@ const file_proto_ptt_proto_rawDesc = "" +
 	"\n" +
 	"hear_state\x18\x0f \x01(\v2\x11.ptt.v1.HearStateH\x00R\thearState\x12/\n" +
 	"\ttalk_kept\x18\x10 \x01(\v2\x10.ptt.v1.TalkKeptH\x00R\btalkKeptB\x06\n" +
-	"\x04kind\"\xc2\x04\n" +
+	"\x04kind\"\xcf\x04\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
 	"\vsender_user\x18\x02 \x01(\tR\n" +
@@ -2099,7 +2107,7 @@ const file_proto_ptt_proto_rawDesc = "" +
 	"\rrouting_token\x18\t \x01(\tR\froutingToken\x12:\n" +
 	"\x19recipient_registration_id\x18\n" +
 	" \x01(\rR\x17recipientRegistrationId\x12\x14\n" +
-	"\x05group\x18\v \x01(\tR\x05group\"\xa0\x01\n" +
+	"\x05group\x18\v \x01(\tR\x05group\"\xad\x01\n" +
 	"\x04Type\x12\x14\n" +
 	"\x10TYPE_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0ePREKEY_MESSAGE\x10\x01\x12\v\n" +
@@ -2109,7 +2117,8 @@ const file_proto_ptt_proto_rawDesc = "" +
 	"\x14IDENTITY_KEY_CHANGED\x10\x05\x12\n" +
 	"\n" +
 	"\x06PAIRED\x10\x06\x12\x11\n" +
-	"\rGROUP_CHANGED\x10\a\"\x17\n" +
+	"\rGROUP_CHANGED\x10\a\x12\v\n" +
+	"\aARRIVED\x10\b\"\x17\n" +
 	"\x03Ack\x12\x10\n" +
 	"\x03ids\x18\x01 \x03(\tR\x03ids\"\x8d\x02\n" +
 	"\x04Send\x12\x1b\n" +

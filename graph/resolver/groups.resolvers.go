@@ -131,6 +131,7 @@ func (r *mutationResolver) DeleteGroup(ctx context.Context, group string) (bool,
 	}
 	log.Printf("%s deleted group %s", d.User, g.ID)
 	r.Relay.AnnounceGroup(groups.Group{ID: g.ID}, d, g.Everyone()...)
+	r.Relay.GroupDeleted(g.ID)
 	for _, user := range g.Members {
 		r.Relay.LeaveRoom(livekit.GroupRoom(g.ID), user)
 		r.Relay.LeaveCalls(user, "", g.ID)

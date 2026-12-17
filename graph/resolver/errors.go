@@ -41,6 +41,8 @@ const (
 	CodeNoPairing = "NO_PAIRING"
 	// CodeRateLimited: too many pairing tokens at once.
 	CodeRateLimited = "RATE_LIMITED"
+	// CodeTooManyWatches: watchArrival from a device that has 500 watches already.
+	CodeTooManyWatches = "TOO_MANY_WATCHES"
 )
 
 // Codes of the invite fields (invite.graphql).
