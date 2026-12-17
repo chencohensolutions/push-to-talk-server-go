@@ -269,6 +269,28 @@ func (r *mutationResolver) Unblock(ctx context.Context, user string) (bool, erro
 	return r.Relay.Book.Unblock(d.User, user)
 }
 
+// WatchArrival is the resolver for the watchArrival field.
+func (r *mutationResolver) WatchArrival(ctx context.Context, peer *string, group *string, on bool) (bool, error) {
+	d, err := r.caller(ctx)
+	if err != nil {
+		return false, err
+	}
+	p, g := "", ""
+	if peer != nil {
+		p = *peer
+	}
+	if group != nil {
+		g = *group
+	}
+	if err := r.Relay.WatchArrival(d, p, g, on); err != nil {
+		if relay.IsTooManyWatches(err) {
+			return false, coded(CodeTooManyWatches, "%v", err)
+		}
+		return false, refusal(err)
+	}
+	return true, nil
+}
+
 // PrekeyCount is the resolver for the prekeyCount field.
 func (r *queryResolver) PrekeyCount(ctx context.Context) (*model.PrekeyCount, error) {
 	d, err := r.caller(ctx)

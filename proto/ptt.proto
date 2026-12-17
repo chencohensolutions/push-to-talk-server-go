@@ -73,6 +73,11 @@ message Envelope {
     // left, removed someone, deleted it), so the phone fetches the groups query again. ciphertext is empty. It only
     // says the server's list changed: who is in a group is what the owner's devices said, end to end.
     GROUP_CHANGED = 7;
+    // Made by the server, to the one device that set an arrival watch (watchArrival; docs/messaging.md, "Arrival
+    // watches"): what its user sent the other side has been taken there. One to one sender_user is the contact; for a
+    // group sender_user is empty and group is set. ciphertext is empty. Pushed as PUSH_MESSAGE ("message"): the phone
+    // shows "Tell me when"'s notification.
+    ARRIVED = 8;
   }
 
   // Given by the server (32 hex digits); what an Ack names.
@@ -93,7 +98,8 @@ message Envelope {
   // In a Send only, optional: the registration id the sender's session has for this device (from prekeyBundles).
   // When it isn't the device's current one, the Send is refused STALE_DEVICES. 0 skips the check.
   uint32 recipient_registration_id = 10;
-  // Set by the server: the group a SENDER_KEY_MESSAGE was sent to (a group Send), or that a GROUP_CHANGED is about.
+  // Set by the server: the group a SENDER_KEY_MESSAGE was sent to (a group Send), or that a GROUP_CHANGED or an
+  // ARRIVED is about.
   string group = 11;
 }
 

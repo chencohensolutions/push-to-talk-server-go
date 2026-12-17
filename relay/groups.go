@@ -172,5 +172,6 @@ func (r *Relay) removeFromGroups(user string) {
 	}
 	for _, g := range deleted {
 		r.AnnounceGroup(groups.Group{ID: g.ID}, by, g.Everyone()...)
+		r.GroupDeleted(g.ID)
 	}
 }

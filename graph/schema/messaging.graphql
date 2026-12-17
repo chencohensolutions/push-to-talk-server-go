@@ -84,6 +84,16 @@ extend type Mutation {
   block(user: String!): Boolean!
   "Takes the block of user away. False if there was none."
   unblock(user: String!): Boolean!
+  """
+  "Tell me when" › It arrives, on the server (2026-12-17; docs/messaging.md, "Arrival watches"): on sets, or renews,
+  the calling device's one-time watch on peer (a contact) or group (one of the two); false cancels it. Once some
+  device of peer, or of every other member of group, has taken the newest message the caller's user queued there
+  (acknowledged it: expired or revoked doesn't count), the server queues an ARRIVED envelope for this device alone and
+  wakes it with a message push, and the watch is gone. Already taken: told at once. Nothing sent yet: it waits for the
+  next one. Setting refuses what a Send would: UNKNOWN_USER, BLOCKED, NOT_PAIRED, NOT_MEMBER; TOO_MANY_WATCHES past
+  500 a device. Kept in ptt.db; dropped after queue_days. True when set or cancelled.
+  """
+  watchArrival(peer: String, group: String, on: Boolean!): Boolean!
 }
 
 input UploadPrekeysInput {

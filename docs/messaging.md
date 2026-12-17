@@ -161,8 +161,9 @@ without one, `403` for a certificate outside the registry. Every message is bina
 | `QueueEmpty` | server → device | everything queued at connect was sent; what follows is live |
 | `Presence { user online last_seen }` | server → device | a contact came online or went offline ("Presence" below) |
 
-Envelope types: `PREKEY_MESSAGE`, `MESSAGE`, `SENDER_KEY_MESSAGE` (libsignal's), `PROVISIONING` (linking), and two
-the server makes, `IDENTITY_KEY_CHANGED` and `PAIRED`.
+Envelope types: `PREKEY_MESSAGE`, `MESSAGE`, `SENDER_KEY_MESSAGE` (libsignal's), `PROVISIONING` (linking), and four
+the server makes, `IDENTITY_KEY_CHANGED`, `PAIRED`, `GROUP_CHANGED` and `ARRIVED` (an arrival watch told, "Arrival
+watches" below).
 
 **The rules of a Send** (`relay.Relay.Send`), checked in this order:
 
@@ -252,8 +253,9 @@ messages, the PAIRED and pair-request flow), and `PUSH_NONE` for what is stale b
 other phone joins that chat's talk room quietly, showing nothing, so a push that follows starts at once; it is high
 priority where notifications are on and kept 60 seconds, less urgent than `talk` and `call` in the debounce. Android
 may demote high-priority pushes that end in no notification (the app logs the priority each one arrived at). A Send
-that leaves it unset is `sync`. The envelopes the server makes (`PAIRED`, `IDENTITY_KEY_CHANGED`)
-push `sync`; Presence frames are never queued and never push.
+that leaves it unset is `sync`. The envelopes the server makes (`PAIRED`, `IDENTITY_KEY_CHANGED`, `GROUP_CHANGED`)
+push `sync`, but `ARRIVED` pushes `message` to the one device that set the watch: its phone shows a notification for
+it ("Arrival watches" below); Presence frames are never queued and never push.
 
 **What FCM gets.** One message per device:
 
@@ -296,6 +298,45 @@ urgent kind marked (`call` > `talk` > `message` > `sync`) is sent, unless the de
 collapse keys do the rest on the phone's side: ten pending `message` wake-ups are one. A push that fails with `429`
 or a `5xx` is tried twice more, a few seconds apart; other failures are logged and dropped (the envelope stays
 queued, and the next push or the next connection gets it).
+
+## Arrival watches ("Tell me when" › It arrives, 2026-12-17)
+
+"Tell me when" › It arrives first asked the other phone (the app's PR 400: the encrypted ask, answered with a
+delivered receipt that woke the asker). The same day hen asked "why bother danas phone? can't tge server handle
+this?", and chose "Server handles It arrives": the server knows when what was queued has been taken, works with any
+app on the other side, and wakes a group's asker once, not once per member. ("Reads" stays end to end: the server
+can't see reading.)
+
+- **`watchArrival(peer, group, on)`** → `true`. `on` sets (or renews) the calling **device's** watch on `peer` (a
+  contact) or `group` (one of the two); `on: false` cancels it (nothing to cancel is fine). Setting checks what a
+  Send to them checks: `UNKNOWN_USER`, `BLOCKED` (either way), `NOT_PAIRED` (not a contact, nor sharing a group),
+  `NOT_MEMBER` (a group the caller isn't in, or none); `TOO_MANY_WATCHES` past 500 for a device. It is a GraphQL
+  mutation, not a `/ws` frame, because a server from before it closes a socket that sends a frame it doesn't know
+  (and the phone would send it again on every connection); an old server answers the mutation with a validation
+  error and nothing else happens.
+- **Arrived**, for the asker's user A and one other user U: some device of U that is enrolled now acknowledged (`Ack`)
+  the newest envelope A's devices queued for any device of U in the conversation (one to one: the envelopes of
+  Sends that weren't group Sends; a group: the group Send's copies). Any one device is enough, as a delivered receipt
+  comes from the first phone that has a message. A group is arrived when that holds for every member but A, as the
+  group is when it is looked at. Nothing ever sent (or kept): not arrived, so a watch waits for the next message.
+- **Kept for that** (`arrivals` in `ptt.db`): per recipient device, sending user and conversation, the newest
+  envelope's id and time and whether the device acknowledged it, written in the queue's own transaction. Only an Ack
+  marks it taken: an envelope that **expires** or whose device is **revoked** never arrived (a revoked device's rows
+  go with its queue; a new device that never got the message doesn't count, being behind the newest). Server-made
+  envelopes and copies to the sender's own devices aren't kept. Queued rows from before this existed have no record
+  (a watch on them waits for the next message).
+- **When it is looked at**: when it is set (already arrived: told at once), and when a device of the other side
+  acknowledges what is the newest of A's for it. A message A sends after setting it is waited for too.
+- **Told**, once: the watch is deleted (of two lookers at once, one tells), then an `ARRIVED` envelope is queued for
+  the asking device alone (one to one `sender_user` is the contact; a group: `sender_user` empty, `group` set; no
+  ciphertext; `server_timestamp` when it was told), delivered on its socket or when it connects, and a `message` push
+  wakes it if it has no socket. The asker's other devices get nothing: the asks are each phone's own.
+- **Dropped without a word**: a watch whose asker may no longer watch (blocked either way, unpaired with no group in
+  common, out of the group) when it is next looked at; on a removed user (`ForgetPeer`) or a deleted group; with its
+  device's revocation or its user's removal; and by the hourly sweep `queue_days` after it was set (with the
+  `arrivals` older than that). The watches are in `ptt.db`, so a restart keeps them.
+- **What the server learns**: that a device wants to know, which it would anyway learn from the queue it keeps (who
+  queued for whom, and when it was taken).
 
 ## Presence
 
@@ -500,7 +541,8 @@ devices only:
 
 `ptt.db` (`database_file`), SQLite through `modernc.org/sqlite` (pure Go, no cgo), one row per (recipient device,
 envelope): the envelope frame as it will be sent, its id and when it was queued (package `store`). A row goes when
-its device acknowledges it, when the device is revoked, or after `queue_days` (default 30) without being taken. The
+its device acknowledges it, when the device is revoked, or after `queue_days` (default 30) without being taken. Beside
+it, `arrivals` and `watches` keep the arrival watches ("Arrival watches" above). The
 database runs in WAL mode; the server writes the log back into `ptt.db` when it stops.
 
 ## What the server sees

@@ -27,7 +27,8 @@ The docs describe what is built, and must be kept in step with the code in the s
   protocol (`proto/ptt.proto`) with its Send rules (NOT_PAIRED, STALE_DEVICES, BLOCKED), push (`registerPush`,
   `push_kind`, the FCM data message, priorities, debounce), presence (`presence`, the `Presence` frame,
   `setPresenceVisible`), talk (floor control, `TalkStart`/`TalkState`/`ClipSegment`), live talk (`talkToken`, `/rtc`, rooms), calls (`callToken`), saved calls (`callRecording`, the recorder), blobs (`/blob/<id>`: clips,
-  voice messages, attachments), the queue in `ptt.db`, linking (PROVISIONING) and what revocation does to a socket.
+  voice messages, attachments), the queue in `ptt.db`, arrival watches ("Tell me when" › It arrives: `watchArrival`,
+  the `ARRIVED` envelope), linking (PROVISIONING) and what revocation does to a socket.
 - [docs/install.md](docs/install.md): `ptt-server setup`, app updates (`app_releases`, `appRelease`, the `app_update` push), LiveKit (`livekit`, its files, the program), the `fcm` setting and its service-account key, the Windows
   service, ports, versions, and what Journal has that this server intentionally leaves out (media, search, faces,
   copies, peers and swaps, indexes, ONNX, vips, jxl, bundle downloads, installer, releases, self-update).
@@ -123,7 +124,8 @@ fields); introspection is blocked too. Resolvers get the user with `auth.FromCon
   (`Changed`, `Moved`: pushed to the phones), STUN, `Own` addresses.
 - `portmap`: UPnP IGD and NAT-PMP, a `Mapper` of `{proto, port}` that maps, renews and removes.
 - `store`: SQLite (`ptt.db`, modernc.org/sqlite, pure Go): the devices' public keys and one-time prekeys, and the
-  message queue, one row per (recipient device, envelope).
+  message queue, one row per (recipient device, envelope); `arrivals.go`: the newest envelope per (recipient device,
+  sender, conversation) and whether it was acknowledged, and the arrival watches.
 - `invite`: invites (`invites.json`, hashed codes and passcodes, 7 days; the wrong passcodes in memory), and redeeming
   one: a new user named from the email or the display name and enrolled (`enrollWithInvite`), or an enrolled one
   (`acceptInvite`); both get a pairing token of the inviter. The server sends no invite mail: the inviter's phone
@@ -142,7 +144,8 @@ fields); introspection is blocked too. Resolvers get the user with `auth.FromCon
 - `contacts`: `pairs.json` (pairs, pairings waiting for both confirmations, blocks) and the pairing tokens (memory).
 - `relay`: who may reach whom, the Send checks (`route`; `Send` routes, then pushes; `groups.go`, the group Send and `GROUP_CHANGED`; `talk.go`, the floors and bursts; `blob.go`, `/blob`; `live.go`, rooms), the active devices, `/ws`
   (`ServeHTTP`, github.com/coder/websocket), presence (`presence.go`: online users, last seen, the Presence frames),
-  `Revoked` (closes sockets, drops keys and queues) and the hourly `Sweep`.
+  `Revoked` (closes sockets, drops keys and queues), the hourly `Sweep`, and `arrivals.go` (`WatchArrival`: tells a
+  device once when its user's messages were taken by a contact or a whole group).
 - `push`: FCM's HTTP v1 API (`fcm.go`: the service account, the RS256 JWT sign-in, standard library only) and the
   `Pusher` (`Where` in every push, `Moved`; the kinds, priorities and TTLs, the per-device debounce, retries, dropping gone tokens).
 - `proto`: `ptt.proto` and its generated Go code in `proto/pttv1` (google.golang.org/protobuf).

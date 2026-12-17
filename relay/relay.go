@@ -107,6 +107,8 @@ func (r Refusal) Error() string {
 		return "not paired with this user"
 	case Blocked:
 		return "blocked"
+	case NotMember:
+		return "not a member of this group"
 	default:
 		return "no such user"
 	}
@@ -390,7 +392,7 @@ func (r *Relay) queueIn(from store.Device, group string, envelopes []*pb.Envelop
 			return result
 		}
 		queued = append(queued, store.Queued{To: store.Device{User: out.RecipientUser, Number: int(out.RecipientDevice)},
-			ID: out.Id, Envelope: frame})
+			ID: out.Id, Envelope: frame, Sender: from.User, Conv: group})
 		result.EnvelopeIds = append(result.EnvelopeIds, out.Id)
 	}
 	if ephemeral {
@@ -473,6 +475,10 @@ func (r *Relay) Revoked(user string) {
 	}
 	if !exists {
 		forget(store.Device{User: user})
+		// What it sent no longer waits to arrive, and watches on it are dropped (not told).
+		if err := r.Store.ForgetPeer(user); err != nil {
+			log.Printf("Forgetting the arrivals of %s: %v", user, err)
+		}
 		// A removed user's encrypted blobs go too (2026-11-30, hen: deleting an account really deletes its data).
 		if r.Blobs != nil {
 			if n := r.Blobs.ForgetUser(user); n > 0 {
