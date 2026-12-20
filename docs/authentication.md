@@ -404,6 +404,8 @@ pinned key) at any address. See the client repo's docs.
   "admin_token_file": "admin.token",            // optional (default)
   "discovery": true,                            // optional (default): publish the addresses in the DHT
   "port_mapping": true,                         // optional (default): UPnP / NAT-PMP
+  "port_443": true,                             // optional (default): ask the router for outside 443 too
+  "port_443_by_hand": false,                    // optional: outside 443 is forwarded by hand; publish it, don't ask
   "playground": false,                          // optional: serve the GraphQL playground at /
   "invites": true,                              // optional (default): users may invite friends
   "invites_file": "invites.json",               // optional (default)
