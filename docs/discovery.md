@@ -98,7 +98,10 @@ them by hand:
   ports out. That address is published right after the main one, so a phone tries 56400 first and 443 when it fails,
   and keeps the one that answered. Live audio follows through LiveKit's relay on the same port (docs/install.md,
   "LiveKit"). When another machine at home holds 443, the log says the router refused it and the rest works as
-  before. `"port_443": false` turns it off; a server whose `port` is 443 needs none. The first time a server publishes the 443
+  before. `"port_443": false` turns it off; a server whose `port` is 443 needs none. Some routers never map a port
+  below 1024 themselves (ASUS answers 718 ConflictInMappingEntry; hen's, 2026-12-20): forward outside TCP 443 to the
+  server's `port` by hand (not to the machine's own 443) and set `"port_443_by_hand": true`. The server then doesn't
+  ask for 443, and publishes the router's outside address on 443 after the main one (`Mapper.ByHand`). The first time a server publishes the 443
   address its list changes, so its phones get one "moved" push.
 - When another machine holds the outside port, the next four are asked for and the one granted is published. A port
   marked `Exact` (LiveKit's, which tells phones its own port number) is never moved: it is mapped to the same number

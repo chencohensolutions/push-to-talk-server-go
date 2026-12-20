@@ -13,6 +13,7 @@ import (
 	"log"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -84,6 +85,10 @@ type Mapper struct {
 	Description string
 	// Finds the routers on the network; nil finds them with UPnP and NAT-PMP (Find).
 	Find func(ctx context.Context) []Gateway
+	// Outside TCP ports forwarded to the server's own port by hand on the router, which won't map them itself (ASUS
+	// routers refuse UPnP below 1024, 2026-12-20). They aren't asked for; URLs gives them on the router's outside
+	// address once the main port is mapped.
+	ByHand []uint16
 
 	mu      sync.Mutex
 	current map[Port]*Mapping
@@ -112,18 +117,28 @@ func (m *Mapper) Current() *Mapping {
 }
 
 // URLs are the server's addresses on the internet through the mappings of its own TCP port (the first port's
-// number inside): the main one first, then the others asked for (outside 443).
+// number inside): the main one first, then the others asked for (outside 443), then those forwarded by hand.
 func (m *Mapper) URLs() []string {
 	if len(m.Ports) == 0 {
 		return nil
 	}
 	var out []string
+	add := func(url string) {
+		if url != "" && !slices.Contains(out, url) {
+			out = append(out, url)
+		}
+	}
 	for _, p := range m.Ports {
 		if p.Proto != TCP || p.Port != m.Ports[0].Port {
 			continue
 		}
-		if url := m.Of(p).URL(); url != "" {
-			out = append(out, url)
+		add(m.Of(p).URL())
+	}
+	if main := m.Current(); main != nil {
+		for _, outside := range m.ByHand {
+			byHand := *main
+			byHand.ExternalPort = outside
+			add(byHand.URL())
 		}
 	}
 	return out

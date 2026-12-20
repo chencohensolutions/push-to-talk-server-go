@@ -242,7 +242,7 @@ so only the owner pushes to it.
 | Port | Who listens | Open to the internet |
 |---|---|---|
 | TCP 56400 (`port`) | ptt-server: GraphQL on `/query`, the WebSocket on `/ws`, `/blob`, LiveKit's signalling passed through on `/rtc`, and LiveKit's relay (TURN over TCP) passed through | Yes: the server maps it on the router itself (docs/discovery.md), or forward it by hand |
-| TCP 443 outside (`port_443`) | the router forwards it to `port` above: the same server, for networks that let only the web's ports out | Yes: the server maps it, unless another machine at home holds 443; then forward another way or leave it |
+| TCP 443 outside (`port_443`) | the router forwards it to `port` above: the same server, for networks that let only the web's ports out | Yes: the server maps it, unless another machine at home holds 443 or the router maps nothing below 1024 (ASUS); then forward outside 443 to `port` by hand and set `"port_443_by_hand": true` |
 | TCP 127.0.0.1:8082 (`admin_addr`) | the admin API | No, loopback only |
 | outbound HTTPS | ptt-server to `oauth2.googleapis.com` and `fcm.googleapis.com`, with `fcm` set | Outbound only |
 | TCP 127.0.0.1:7880 (`livekit.url`) | LiveKit's signalling and room API | No, loopback only: phones reach it through `/rtc` |

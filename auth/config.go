@@ -30,6 +30,10 @@ type AppConfig struct {
 	// that let only the web's ports out still reach the server (2026-12-16, hen; docs/discovery.md). On unless set
 	// to false; it needs port_mapping, or 443 forwarded by hand.
 	Port443 *bool `json:"port_443"`
+	// Outside TCP 443 is forwarded to Port by hand on the router, because the router won't map it (ASUS routers
+	// refuse UPnP below 1024, 2026-12-20, hen): the server doesn't ask for it, and publishes the router's outside
+	// address on 443 right after the main one. Needs port_mapping, which finds that outside address.
+	Port443ByHand bool `json:"port_443_by_hand"`
 	// Serve the GraphQL playground page on "/" (for development). Off unless set.
 	Playground bool `json:"playground"`
 	// The users (default users.json), written by `ptt-server user add` and `user remove`.
@@ -201,8 +205,9 @@ func (c AppConfig) PushOn() bool { return c.FCM != nil && c.FCM.ServiceAccountFi
 // PortMappingOn says whether the server asks the router to forward its port: on unless "port_mapping": false.
 func (c AppConfig) PortMappingOn() bool { return c.PortMapping == nil || *c.PortMapping }
 
-// Port443On says whether the server asks the router for outside TCP 443 too: on unless "port_443": false.
-func (c AppConfig) Port443On() bool { return c.Port443 == nil || *c.Port443 }
+// Port443On says whether the server asks the router for outside TCP 443 too: on unless "port_443": false, or
+// "port_443_by_hand": true says it is forwarded by hand.
+func (c AppConfig) Port443On() bool { return (c.Port443 == nil || *c.Port443) && !c.Port443ByHand }
 
 // UnusedKeys are the keys config.json has that the server no longer uses ("smtp"), to say so in the log.
 func (c AppConfig) UnusedKeys() []string {
