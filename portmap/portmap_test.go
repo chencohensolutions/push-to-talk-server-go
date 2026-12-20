@@ -290,3 +290,25 @@ func TestOutside443ToTheServersPort(t *testing.T) {
 		t.Fatalf("urls with 443 taken: %v", got)
 	}
 }
+
+func TestOutside443ForwardedByHand(t *testing.T) {
+	shortTimes(t)
+	// The router refuses UPnP below 1024; 443 is forwarded by hand, so it is published but never asked for.
+	router := &fakeGateway{kind: "UPnP", ip: net.IPv4(203, 0, 113, 7), taken: map[Port]bool{{Proto: TCP, Port: 443}: true}}
+	m := NewMapper("ptt-server", serverPort)
+	m.ByHand = []uint16{443}
+	m.Find = func(context.Context) []Gateway { return []Gateway{router} }
+	if got := m.URLs(); len(got) != 0 {
+		t.Fatalf("urls before the router answers: %v", got)
+	}
+	run(t, m)
+	waitFor(t, "the main mapping", func() bool { return m.Current() != nil })
+	if got := m.URLs(); len(got) != 2 || got[0] != "https://203.0.113.7:56400" || got[1] != "https://203.0.113.7:443" {
+		t.Fatalf("urls: %v", got)
+	}
+	router.mu.Lock()
+	defer router.mu.Unlock()
+	if _, asked := router.mapped[Port{Proto: TCP, Port: 443}]; asked {
+		t.Errorf("443 was asked for: %v", router.mapped)
+	}
+}

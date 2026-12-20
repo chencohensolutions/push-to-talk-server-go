@@ -127,6 +127,9 @@ func mapPorts(running context.Context, config auth.AppConfig, d *serverDiscovery
 		return
 	}
 	m := portmap.NewMapper("ptt-server", ports...)
+	if config.Port443ByHand && ports[0].Port != 443 {
+		m.ByHand = []uint16{443}
+	}
 	d.publisher.Mapped = m.URLs
 	go func() { m.Run(running); close(done) }()
 }
