@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -90,6 +91,9 @@ type Meta struct {
 	// An open file (2026-11-28): uploaded while it is being made (a video's preview as the phone encodes it), so its
 	// size isn't known up front; the PUT with Blob-Last completes it, and readers may follow it until then.
 	Open bool `json:"open,omitempty"`
+	// A film sent while it is filmed (PUT ?live=true; 2026-12-22, hen: "Film live"): any beginning of it can be watched,
+	// so when its phone never comes back to end it, what arrived is kept as the whole film (Expire), not deleted.
+	Live bool `json:"live,omitempty"`
 	// "media" for a shared original (KeepMedia).
 	Keep string `json:"keep,omitempty"`
 	// The only copy (2026-11-30, hen: media kept on the server, managed from the phone): its maker's phone kept no
@@ -585,7 +589,8 @@ func (s *Store) remove(id string) {
 }
 
 // Expire deletes the clips and attachments made before before, the shared media (Keep "media") made before
-// mediaBefore (zero: never; 2026-11-28, hen: "keep forever everything"), and the files whose upload stopped staleUpload ago unfinished, and answers how many. A saved
+// mediaBefore (zero: never; 2026-11-28, hen: "keep forever everything"), and the files whose upload stopped staleUpload
+// ago unfinished (a live film is ended there instead: Meta.Live), and answers how many. A saved
 // call's tracks are deleted on their own schedule (ExpireTracks), not here.
 func (s *Store) Expire(before, mediaBefore time.Time) int {
 	s.mu.Lock()
@@ -603,8 +608,15 @@ func (s *Store) Expire(before, mediaBefore time.Time) int {
 			// A zero mediaBefore: shared media is kept until MaxTotal needs its room.
 			cutoff = mediaBefore
 		}
-		gone := m.Created.Before(cutoff) ||
-			(m.Kind == File && !m.Complete && !m.Modified.IsZero() && m.Modified.Before(stale))
+		left := m.Kind == File && !m.Complete && !m.Modified.IsZero() && m.Modified.Before(stale)
+		if left && m.Live && m.Size > 0 {
+			m.Complete, m.Total, left = true, m.Size, false
+			s.notify(id)
+			if err := s.saveMeta(m); err != nil {
+				log.Printf("Blob %s: a live film left unfinished couldn't be ended: %v", id, err)
+			}
+		}
+		gone := m.Created.Before(cutoff) || left
 		if gone {
 			s.remove(id)
 			n++

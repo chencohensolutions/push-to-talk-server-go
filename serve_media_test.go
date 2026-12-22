@@ -102,6 +102,50 @@ func TestBlobOpenFileIsFollowedAsItGrows(t *testing.T) {
 	}
 }
 
+// A film sent while it is filmed (?live=true): readers join it anywhere, and one its phone never ended is kept as far as it
+// came, where another unfinished upload is deleted.
+func TestALiveFilmIsJoinedAnywhereAndKeptWhenItsPhoneIsGone(t *testing.T) {
+	env := newTestEnv(t)
+	hen, dana, _ := pairedForMedia(t, env)
+	film, clip := burstID(), burstID()
+	open := map[string]string{relay.HeaderOpen: "true"}
+	env.blobRequest(t, hen, http.MethodPut, film+"?peer=dana&keep=media&live=true", open, []byte("one|two|"))
+	env.blobRequest(t, hen, http.MethodPut, clip+"?peer=dana&keep=media", open, []byte("half"))
+
+	// dana joins at the second part while it grows, and gets the third.
+	req, _ := http.NewRequest(http.MethodGet, env.public.URL+"/blob/"+film+"?follow=1", nil)
+	req.Header.Set("Range", "bytes=4-")
+	resp, err := dana.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	env.blobRequest(t, hen, http.MethodPut, film, map[string]string{relay.HeaderOffset: "8"}, []byte("three|"))
+	got := make([]byte, len("two|three|"))
+	if _, err := io.ReadFull(resp.Body, got); err != nil || string(got) != "two|three|" {
+		t.Fatalf("joined in the middle: %q %v", got, err)
+	}
+
+	// Three days on the phone hasn't come back.
+	env.relay.Blobs.SetClock(func() time.Time { return time.Now().Add(72 * time.Hour) })
+	if n := env.relay.Blobs.Expire(time.Time{}, time.Time{}); n != 1 {
+		t.Fatalf("%d deleted, wanted the clip only", n)
+	}
+	if resp, data := env.blobRequest(t, dana, http.MethodGet, film, nil, nil); resp.StatusCode != 200 || string(data) != "one|two|three|" {
+		t.Fatalf("the film its phone left: %d %q", resp.StatusCode, data)
+	}
+	if _, ok := env.relay.Blobs.Get(clip); ok {
+		t.Fatal("an ordinary unfinished upload was kept")
+	}
+	// It can't grow any more.
+	if resp, _ := env.blobRequest(t, hen, http.MethodPut, film, map[string]string{relay.HeaderOffset: "14"}, []byte("four")); resp.StatusCode != http.StatusConflict && resp.StatusCode != 200 {
+		t.Fatalf("a PUT after it was ended: %d", resp.StatusCode)
+	}
+	if _, data := env.blobRequest(t, dana, http.MethodGet, film, nil, nil); string(data) != "one|two|three|" {
+		t.Fatalf("it grew after its end: %q", data)
+	}
+}
+
 // A shared original (?keep=media) is kept media_days after it was uploaded (2026-11-28, hen: 30), other files
 // blob_days; an upload left unfinished goes after 48 hours without a byte.
 func TestSharedOriginalsAreKeptMediaDays(t *testing.T) {
