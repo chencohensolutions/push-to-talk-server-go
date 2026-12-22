@@ -107,6 +107,7 @@ func setBlobHeaders(w http.ResponseWriter, m blobs.Meta) {
 //   - PUT uploads a file (a voice message, an attachment, a shared picture's preview or original) for ?peer=<user> or
 //     ?group=<id>, resumable: the first PUT gives Blob-Total (or Blob-Open: true, and the PUT with Blob-Last: true
 //     ends it), and each PUT's Blob-Offset is where its bytes go. ?keep=media marks a shared original (media_days);
+//     ?live=true, on the first PUT of an open file, a film sent while it is filmed (blobs.Meta.Live);
 //     ?only=true (on any PUT of its maker's) the only copy, which making room never deletes (blobs.Meta.Only).
 //   - HEAD answers how much the server has (Blob-Offset), so a broken upload can go on.
 //   - GET reads a file once it is complete, from a byte offset with "Range: bytes=N-"; a clip is read while it grows:
@@ -203,7 +204,7 @@ func (r *Relay) putBlob(w http.ResponseWriter, req *http.Request, from store.Dev
 			keep = blobs.KeepMedia
 		}
 		err = r.Blobs.Create(blobs.Meta{ID: id, Kind: blobs.File, Owner: from.User, Peer: peer, Group: group,
-			Total: total, Open: open, Keep: keep})
+			Total: total, Open: open, Live: open && req.URL.Query().Get("live") == "true", Keep: keep})
 		if errors.Is(err, blobs.ErrTooLarge) {
 			http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
 			return

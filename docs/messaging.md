@@ -528,6 +528,13 @@ devices only:
   is complete; `GET ?follow=1` sends what is there and then each piece as it arrives, until it completes or 60
   seconds pass with nothing new (the reader asks again from where it got to, with `Range`). `?follow=1` works on a
   file with a `Blob-Total` too.
+- **Film live** (2026-12-22, hen: film an event and let a chat watch it meanwhile) is two open files: the film, a
+  fragmented MP4 that grows about once a second, and its small index (where each second of it begins, what was marked,
+  where it was filmed), both sealed by the phone as shared media is. A viewer follows the index and reads the film from
+  any second with `Range` and `?follow=1`, only while it plays. `?live=true` on their first PUT says that any beginning
+  of the file is worth keeping: if the phone never ends it (its battery died), the sweep completes it with what arrived,
+  48 hours after its last byte, where another unfinished upload is deleted. The phone that comes back sooner goes on
+  from `Blob-Offset`.
 - **POST `?peer=<user>` or `?group=<id>`** (2026-11-28, hen: "share images between groups without doubling the
   storage"): its maker shares a complete file to another conversation too, under the same rules as an upload there
   (a contact, not blocked; a group they are in); 204. It is then read in each (the meta's `shares`, at most 64), and
