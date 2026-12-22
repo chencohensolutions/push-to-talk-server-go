@@ -38,7 +38,7 @@ func (r *Relay) Send(from store.Device, send *pb.Send) *pb.SendResult {
 			// The sender's own devices show what their user sent: nothing to notify of.
 			k = min(k, push.Sync)
 		}
-		r.pushQueued(to, k)
+		r.pushQueued(to, r.worth(to, k, send.GetWakeSaving()))
 	}
 	return result
 }
@@ -64,6 +64,11 @@ func PushKind(k pb.PushKind) push.Kind {
 
 // pushQueued wakes d for an envelope just queued, unless it has /ws open (it got the envelope there).
 func (r *Relay) pushQueued(d store.Device, kind push.Kind) {
+	// The caller has left out what can wait for a phone saving battery (worth), where that is known; the server's own
+	// envelopes (PAIRED, GROUP_CHANGED) come here as sync.
+	if kind == push.Sync {
+		kind = r.worth(d, kind, false)
+	}
 	if !r.Push.On() || kind == push.None || r.Connected(d) {
 		return
 	}

@@ -73,7 +73,7 @@ func Open(path string) (*Store, error) {
 	}
 	// One connection: writes are serialised anyway, and every caller reads its rows to the end before the next query.
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(schema + arrivalsSchema); err != nil {
+	if _, err := db.Exec(schema + arrivalsSchema + savingSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}

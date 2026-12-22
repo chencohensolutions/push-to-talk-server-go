@@ -258,6 +258,7 @@ func openServer(config auth.AppConfig) (*server, error) {
 		log.Printf("Push: off (no fcm in config.json); phones receive only while connected")
 	}
 	s.relay.Push = push.New(sender, enrollment.Registry, s.relay.Connected)
+	s.relay.Push.Saving = s.relay.Saving
 	if config.LiveKitOn() {
 		keys, err := livekit.LoadKeys(config.LiveKit.KeysFile)
 		if err != nil {

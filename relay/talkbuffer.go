@@ -39,7 +39,7 @@ func (r *Relay) TellBuffered(b recorder.Buffered) {
 		frame := bufferedFrame(b.Blob, b.Talker, b.Conv.Owner, b.Conv.Group, b.Media, b.Codec, b.Started.UnixMilli(), burst)
 		for n := range active {
 			d := store.Device{User: user, Number: n}
-			if !r.live(d, frame) && r.Push != nil {
+			if !r.live(d, frame) && r.Push != nil && !r.Saving(d) {
 				r.Push.Urgent(d, push.Talk)
 			}
 		}

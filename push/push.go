@@ -87,6 +87,8 @@ type Pusher struct {
 	Registry *enroll.Registry
 	// Connected says whether a device has /ws open now: it gets no push.
 	Connected func(store.Device) bool
+	// Saving says whether a device is saving its battery: the news of an app update waits (nil: none is).
+	Saving func(store.Device) bool
 	// Window is the debounce (DefaultWindow); RetryAfter the wait before a second attempt (retryAfter).
 	Window     time.Duration
 	RetryAfter time.Duration
@@ -227,7 +229,12 @@ func (p *Pusher) where() string {
 // well). The phone then reads appRelease and offers the update. The pushes go one after another, in the background;
 // AppUpdate answers how many devices they go to.
 func (p *Pusher) AppUpdate() int {
-	return p.everyone(Wake{Kind: "app_update", TTL: AppUpdateTTL}, "about the app update", nil)
+	return p.everyone(Wake{Kind: "app_update", TTL: AppUpdateTTL}, "about the app update", p.notSaving)
+}
+
+// notSaving leaves out a phone saving its battery: it looks for updates itself later.
+func (p *Pusher) notSaving(d enroll.Device) bool {
+	return p.Saving == nil || !p.Saving(store.Device{User: d.User, Number: d.DeviceNumber})
 }
 
 // TestBuildTTL is how long FCM keeps a test build's "app_update" for a phone that is off: a later build replaces it.
@@ -237,7 +244,7 @@ const TestBuildTTL = 24 * time.Hour
 // out (apprelease.TestBuilds, `ptt-server app-update --test-build`): the same "app_update" push, which a test build
 // answers by reading debug-latest. Other devices aren't pushed. It answers how many devices the pushes go to.
 func (p *Pusher) TestBuild() int {
-	return p.everyone(Wake{Kind: "app_update", TTL: TestBuildTTL}, "about main's test build", func(d enroll.Device) bool { return d.TestBuild })
+	return p.everyone(Wake{Kind: "app_update", TTL: TestBuildTTL}, "about main's test build", func(d enroll.Device) bool { return d.TestBuild && p.notSaving(d) })
 }
 
 // Moved tells every device with a push token where the server is now, after its address changed (the home line's IP,

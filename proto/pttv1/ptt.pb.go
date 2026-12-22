@@ -391,7 +391,7 @@ func (x TalkState_Event) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use TalkState_Event.Descriptor instead.
 func (TalkState_Event) EnumDescriptor() ([]byte, []int) {
-	return file_proto_ptt_proto_rawDescGZIP(), []int{17, 0}
+	return file_proto_ptt_proto_rawDescGZIP(), []int{20, 0}
 }
 
 type TalkState_EndReason int32
@@ -446,7 +446,7 @@ func (x TalkState_EndReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use TalkState_EndReason.Descriptor instead.
 func (TalkState_EndReason) EnumDescriptor() ([]byte, []int) {
-	return file_proto_ptt_proto_rawDescGZIP(), []int{17, 1}
+	return file_proto_ptt_proto_rawDescGZIP(), []int{20, 1}
 }
 
 type Frame struct {
@@ -469,6 +469,8 @@ type Frame struct {
 	//	*Frame_BufferedTalk
 	//	*Frame_HearState
 	//	*Frame_TalkKept
+	//	*Frame_SavingBattery
+	//	*Frame_Savers
 	Kind          isFrame_Kind `protobuf_oneof:"kind"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -655,6 +657,24 @@ func (x *Frame) GetTalkKept() *TalkKept {
 	return nil
 }
 
+func (x *Frame) GetSavingBattery() *SavingBattery {
+	if x != nil {
+		if x, ok := x.Kind.(*Frame_SavingBattery); ok {
+			return x.SavingBattery
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetSavers() *Savers {
+	if x != nil {
+		if x, ok := x.Kind.(*Frame_Savers); ok {
+			return x.Savers
+		}
+	}
+	return nil
+}
+
 type isFrame_Kind interface {
 	isFrame_Kind()
 }
@@ -745,6 +765,18 @@ type Frame_TalkKept struct {
 	TalkKept *TalkKept `protobuf:"bytes,16,opt,name=talk_kept,json=talkKept,proto3,oneof"`
 }
 
+type Frame_SavingBattery struct {
+	// Device to server: this device is saving its battery, or no longer (docs/messaging.md, "Saving battery"). Sent only
+	// after the server's own Savers came, which is how a phone knows that this server takes it.
+	SavingBattery *SavingBattery `protobuf:"bytes,17,opt,name=saving_battery,json=savingBattery,proto3,oneof"`
+}
+
+type Frame_Savers struct {
+	// Server to device: every contact and group member who is saving battery now; whoever isn't listed isn't. Sent when
+	// the device connects (the empty list too) and when it changes. Live only.
+	Savers *Savers `protobuf:"bytes,18,opt,name=savers,proto3,oneof"`
+}
+
 func (*Frame_Envelope) isFrame_Kind() {}
 
 func (*Frame_Ack) isFrame_Kind() {}
@@ -776,6 +808,10 @@ func (*Frame_BufferedTalk) isFrame_Kind() {}
 func (*Frame_HearState) isFrame_Kind() {}
 
 func (*Frame_TalkKept) isFrame_Kind() {}
+
+func (*Frame_SavingBattery) isFrame_Kind() {}
+
+func (*Frame_Savers) isFrame_Kind() {}
 
 type Envelope struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -985,7 +1021,10 @@ type Send struct {
 	// Wake only this user's devices (2026-11-28, sharing media): push_kind applies to push_user's devices, and every
 	// other recipient gets no push (the envelope is still queued for them). A phone asking a group's member for the
 	// original of something they shared wakes only that member. Empty: push_kind applies to every recipient.
-	PushUser      string `protobuf:"bytes,7,opt,name=push_user,json=pushUser,proto3" json:"push_user,omitempty"`
+	PushUser string `protobuf:"bytes,7,opt,name=push_user,json=pushUser,proto3" json:"push_user,omitempty"`
+	// Wake the devices that are saving battery too (docs/messaging.md, "Saving battery"): an urgent push, or the sender
+	// chose Connect anyway. Without it such a device gets only the pushes for messages and calls.
+	WakeSaving    bool `protobuf:"varint,8,opt,name=wake_saving,json=wakeSaving,proto3" json:"wake_saving,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1067,6 +1106,13 @@ func (x *Send) GetPushUser() string {
 		return x.PushUser
 	}
 	return ""
+}
+
+func (x *Send) GetWakeSaving() bool {
+	if x != nil {
+		return x.WakeSaving
+	}
+	return false
 }
 
 type SendResult struct {
@@ -1503,6 +1549,158 @@ func (x *HearState) GetHear() Hear {
 	return Hear_HEAR_UNSPECIFIED
 }
 
+// A device's own word that its battery is low and it saves it (2026-12-22, hen: "each user handles their own battery
+// saving strategy"). The server keeps it while the device is away, and leaves out the wake-ups that can wait.
+type SavingBattery struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Saving bool                   `protobuf:"varint,1,opt,name=saving,proto3" json:"saving,omitempty"`
+	// Its user lets others connect it anyway when it is important to them (Send.wake_saving).
+	Connect       bool `protobuf:"varint,2,opt,name=connect,proto3" json:"connect,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SavingBattery) Reset() {
+	*x = SavingBattery{}
+	mi := &file_proto_ptt_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SavingBattery) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SavingBattery) ProtoMessage() {}
+
+func (x *SavingBattery) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_ptt_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SavingBattery.ProtoReflect.Descriptor instead.
+func (*SavingBattery) Descriptor() ([]byte, []int) {
+	return file_proto_ptt_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *SavingBattery) GetSaving() bool {
+	if x != nil {
+		return x.Saving
+	}
+	return false
+}
+
+func (x *SavingBattery) GetConnect() bool {
+	if x != nil {
+		return x.Connect
+	}
+	return false
+}
+
+type Savers struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Users         []*Saver               `protobuf:"bytes,1,rep,name=users,proto3" json:"users,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Savers) Reset() {
+	*x = Savers{}
+	mi := &file_proto_ptt_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Savers) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Savers) ProtoMessage() {}
+
+func (x *Savers) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_ptt_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Savers.ProtoReflect.Descriptor instead.
+func (*Savers) Descriptor() ([]byte, []int) {
+	return file_proto_ptt_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *Savers) GetUsers() []*Saver {
+	if x != nil {
+		return x.Users
+	}
+	return nil
+}
+
+// A user all of whose devices are saving battery. Never the percent.
+type Saver struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	User          string                 `protobuf:"bytes,1,opt,name=user,proto3" json:"user,omitempty"`
+	Connect       bool                   `protobuf:"varint,2,opt,name=connect,proto3" json:"connect,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Saver) Reset() {
+	*x = Saver{}
+	mi := &file_proto_ptt_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Saver) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Saver) ProtoMessage() {}
+
+func (x *Saver) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_ptt_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Saver.ProtoReflect.Descriptor instead.
+func (*Saver) Descriptor() ([]byte, []int) {
+	return file_proto_ptt_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *Saver) GetUser() string {
+	if x != nil {
+		return x.User
+	}
+	return ""
+}
+
+func (x *Saver) GetConnect() bool {
+	if x != nil {
+		return x.Connect
+	}
+	return false
+}
+
 // A talker's phone takes the floor of one conversation: a contact (peer) or a group (group), one of the two.
 type TalkStart struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1518,7 +1716,7 @@ type TalkStart struct {
 
 func (x *TalkStart) Reset() {
 	*x = TalkStart{}
-	mi := &file_proto_ptt_proto_msgTypes[12]
+	mi := &file_proto_ptt_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1530,7 +1728,7 @@ func (x *TalkStart) String() string {
 func (*TalkStart) ProtoMessage() {}
 
 func (x *TalkStart) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_ptt_proto_msgTypes[12]
+	mi := &file_proto_ptt_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1543,7 +1741,7 @@ func (x *TalkStart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TalkStart.ProtoReflect.Descriptor instead.
 func (*TalkStart) Descriptor() ([]byte, []int) {
-	return file_proto_ptt_proto_rawDescGZIP(), []int{12}
+	return file_proto_ptt_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *TalkStart) GetBurstId() string {
@@ -1583,7 +1781,7 @@ type TalkEnd struct {
 
 func (x *TalkEnd) Reset() {
 	*x = TalkEnd{}
-	mi := &file_proto_ptt_proto_msgTypes[13]
+	mi := &file_proto_ptt_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1595,7 +1793,7 @@ func (x *TalkEnd) String() string {
 func (*TalkEnd) ProtoMessage() {}
 
 func (x *TalkEnd) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_ptt_proto_msgTypes[13]
+	mi := &file_proto_ptt_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1608,7 +1806,7 @@ func (x *TalkEnd) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TalkEnd.ProtoReflect.Descriptor instead.
 func (*TalkEnd) Descriptor() ([]byte, []int) {
-	return file_proto_ptt_proto_rawDescGZIP(), []int{13}
+	return file_proto_ptt_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *TalkEnd) GetBurstId() string {
@@ -1627,7 +1825,7 @@ type TalkAck struct {
 
 func (x *TalkAck) Reset() {
 	*x = TalkAck{}
-	mi := &file_proto_ptt_proto_msgTypes[14]
+	mi := &file_proto_ptt_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1639,7 +1837,7 @@ func (x *TalkAck) String() string {
 func (*TalkAck) ProtoMessage() {}
 
 func (x *TalkAck) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_ptt_proto_msgTypes[14]
+	mi := &file_proto_ptt_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1652,7 +1850,7 @@ func (x *TalkAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TalkAck.ProtoReflect.Descriptor instead.
 func (*TalkAck) Descriptor() ([]byte, []int) {
-	return file_proto_ptt_proto_rawDescGZIP(), []int{14}
+	return file_proto_ptt_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *TalkAck) GetBurstId() string {
@@ -1687,7 +1885,7 @@ type BufferedTalk struct {
 
 func (x *BufferedTalk) Reset() {
 	*x = BufferedTalk{}
-	mi := &file_proto_ptt_proto_msgTypes[15]
+	mi := &file_proto_ptt_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1699,7 +1897,7 @@ func (x *BufferedTalk) String() string {
 func (*BufferedTalk) ProtoMessage() {}
 
 func (x *BufferedTalk) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_ptt_proto_msgTypes[15]
+	mi := &file_proto_ptt_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1712,7 +1910,7 @@ func (x *BufferedTalk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BufferedTalk.ProtoReflect.Descriptor instead.
 func (*BufferedTalk) Descriptor() ([]byte, []int) {
-	return file_proto_ptt_proto_rawDescGZIP(), []int{15}
+	return file_proto_ptt_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *BufferedTalk) GetBlobId() string {
@@ -1790,7 +1988,7 @@ type TalkKept struct {
 
 func (x *TalkKept) Reset() {
 	*x = TalkKept{}
-	mi := &file_proto_ptt_proto_msgTypes[16]
+	mi := &file_proto_ptt_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1802,7 +2000,7 @@ func (x *TalkKept) String() string {
 func (*TalkKept) ProtoMessage() {}
 
 func (x *TalkKept) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_ptt_proto_msgTypes[16]
+	mi := &file_proto_ptt_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1815,7 +2013,7 @@ func (x *TalkKept) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TalkKept.ProtoReflect.Descriptor instead.
 func (*TalkKept) Descriptor() ([]byte, []int) {
-	return file_proto_ptt_proto_rawDescGZIP(), []int{16}
+	return file_proto_ptt_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *TalkKept) GetBlobId() string {
@@ -1885,7 +2083,7 @@ type TalkState struct {
 
 func (x *TalkState) Reset() {
 	*x = TalkState{}
-	mi := &file_proto_ptt_proto_msgTypes[17]
+	mi := &file_proto_ptt_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1897,7 +2095,7 @@ func (x *TalkState) String() string {
 func (*TalkState) ProtoMessage() {}
 
 func (x *TalkState) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_ptt_proto_msgTypes[17]
+	mi := &file_proto_ptt_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1910,7 +2108,7 @@ func (x *TalkState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TalkState.ProtoReflect.Descriptor instead.
 func (*TalkState) Descriptor() ([]byte, []int) {
-	return file_proto_ptt_proto_rawDescGZIP(), []int{17}
+	return file_proto_ptt_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *TalkState) GetEvent() TalkState_Event {
@@ -2007,7 +2205,7 @@ type ClipSegment struct {
 
 func (x *ClipSegment) Reset() {
 	*x = ClipSegment{}
-	mi := &file_proto_ptt_proto_msgTypes[18]
+	mi := &file_proto_ptt_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2019,7 +2217,7 @@ func (x *ClipSegment) String() string {
 func (*ClipSegment) ProtoMessage() {}
 
 func (x *ClipSegment) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_ptt_proto_msgTypes[18]
+	mi := &file_proto_ptt_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2032,7 +2230,7 @@ func (x *ClipSegment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClipSegment.ProtoReflect.Descriptor instead.
 func (*ClipSegment) Descriptor() ([]byte, []int) {
-	return file_proto_ptt_proto_rawDescGZIP(), []int{18}
+	return file_proto_ptt_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ClipSegment) GetBurstId() string {
@@ -2067,7 +2265,7 @@ var File_proto_ptt_proto protoreflect.FileDescriptor
 
 const file_proto_ptt_proto_rawDesc = "" +
 	"\n" +
-	"\x0fproto/ptt.proto\x12\x06ptt.v1\"\x8a\x06\n" +
+	"\x0fproto/ptt.proto\x12\x06ptt.v1\"\xf4\x06\n" +
 	"\x05Frame\x12.\n" +
 	"\benvelope\x18\x01 \x01(\v2\x10.ptt.v1.EnvelopeH\x00R\benvelope\x12\x1f\n" +
 	"\x03ack\x18\x02 \x01(\v2\v.ptt.v1.AckH\x00R\x03ack\x12\"\n" +
@@ -2090,7 +2288,9 @@ const file_proto_ptt_proto_rawDesc = "" +
 	"\rbuffered_talk\x18\x0e \x01(\v2\x14.ptt.v1.BufferedTalkH\x00R\fbufferedTalk\x122\n" +
 	"\n" +
 	"hear_state\x18\x0f \x01(\v2\x11.ptt.v1.HearStateH\x00R\thearState\x12/\n" +
-	"\ttalk_kept\x18\x10 \x01(\v2\x10.ptt.v1.TalkKeptH\x00R\btalkKeptB\x06\n" +
+	"\ttalk_kept\x18\x10 \x01(\v2\x10.ptt.v1.TalkKeptH\x00R\btalkKept\x12>\n" +
+	"\x0esaving_battery\x18\x11 \x01(\v2\x15.ptt.v1.SavingBatteryH\x00R\rsavingBattery\x12(\n" +
+	"\x06savers\x18\x12 \x01(\v2\x0e.ptt.v1.SaversH\x00R\x06saversB\x06\n" +
 	"\x04kind\"\xcf\x04\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
@@ -2120,7 +2320,7 @@ const file_proto_ptt_proto_rawDesc = "" +
 	"\rGROUP_CHANGED\x10\a\x12\v\n" +
 	"\aARRIVED\x10\b\"\x17\n" +
 	"\x03Ack\x12\x10\n" +
-	"\x03ids\x18\x01 \x03(\tR\x03ids\"\x8d\x02\n" +
+	"\x03ids\x18\x01 \x03(\tR\x03ids\"\xae\x02\n" +
 	"\x04Send\x12\x1b\n" +
 	"\tclient_id\x18\x01 \x01(\tR\bclientId\x12.\n" +
 	"\tenvelopes\x18\x02 \x03(\v2\x10.ptt.v1.EnvelopeR\tenvelopes\x12-\n" +
@@ -2128,7 +2328,9 @@ const file_proto_ptt_proto_rawDesc = "" +
 	"\x05group\x18\x04 \x01(\tR\x05group\x128\n" +
 	"\rgroup_devices\x18\x05 \x03(\v2\x13.ptt.v1.UserDevicesR\fgroupDevices\x12\x1c\n" +
 	"\tephemeral\x18\x06 \x01(\bR\tephemeral\x12\x1b\n" +
-	"\tpush_user\x18\a \x01(\tR\bpushUser\"\xa0\x03\n" +
+	"\tpush_user\x18\a \x01(\tR\bpushUser\x12\x1f\n" +
+	"\vwake_saving\x18\b \x01(\bR\n" +
+	"wakeSaving\"\xa0\x03\n" +
 	"\n" +
 	"SendResult\x12\x1b\n" +
 	"\tclient_id\x18\x01 \x01(\tR\bclientId\x121\n" +
@@ -2169,7 +2371,15 @@ const file_proto_ptt_proto_rawDesc = "" +
 	"\tlast_seen\x18\x03 \x01(\x03R\blastSeen\x12 \n" +
 	"\x04hear\x18\x04 \x01(\x0e2\f.ptt.v1.HearR\x04hear\"-\n" +
 	"\tHearState\x12 \n" +
-	"\x04hear\x18\x01 \x01(\x0e2\f.ptt.v1.HearR\x04hear\"h\n" +
+	"\x04hear\x18\x01 \x01(\x0e2\f.ptt.v1.HearR\x04hear\"A\n" +
+	"\rSavingBattery\x12\x16\n" +
+	"\x06saving\x18\x01 \x01(\bR\x06saving\x12\x18\n" +
+	"\aconnect\x18\x02 \x01(\bR\aconnect\"-\n" +
+	"\x06Savers\x12#\n" +
+	"\x05users\x18\x01 \x03(\v2\r.ptt.v1.SaverR\x05users\"5\n" +
+	"\x05Saver\x12\x12\n" +
+	"\x04user\x18\x01 \x01(\tR\x04user\x12\x18\n" +
+	"\aconnect\x18\x02 \x01(\bR\aconnect\"h\n" +
 	"\tTalkStart\x12\x19\n" +
 	"\bburst_id\x18\x01 \x01(\tR\aburstId\x12\x12\n" +
 	"\x04peer\x18\x02 \x01(\tR\x04peer\x12\x14\n" +
@@ -2262,7 +2472,7 @@ func file_proto_ptt_proto_rawDescGZIP() []byte {
 }
 
 var file_proto_ptt_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_proto_ptt_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_proto_ptt_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_proto_ptt_proto_goTypes = []any{
 	(PushKind)(0),            // 0: ptt.v1.PushKind
 	(Hear)(0),                // 1: ptt.v1.Hear
@@ -2282,13 +2492,16 @@ var file_proto_ptt_proto_goTypes = []any{
 	(*QueueEmpty)(nil),       // 15: ptt.v1.QueueEmpty
 	(*Presence)(nil),         // 16: ptt.v1.Presence
 	(*HearState)(nil),        // 17: ptt.v1.HearState
-	(*TalkStart)(nil),        // 18: ptt.v1.TalkStart
-	(*TalkEnd)(nil),          // 19: ptt.v1.TalkEnd
-	(*TalkAck)(nil),          // 20: ptt.v1.TalkAck
-	(*BufferedTalk)(nil),     // 21: ptt.v1.BufferedTalk
-	(*TalkKept)(nil),         // 22: ptt.v1.TalkKept
-	(*TalkState)(nil),        // 23: ptt.v1.TalkState
-	(*ClipSegment)(nil),      // 24: ptt.v1.ClipSegment
+	(*SavingBattery)(nil),    // 18: ptt.v1.SavingBattery
+	(*Savers)(nil),           // 19: ptt.v1.Savers
+	(*Saver)(nil),            // 20: ptt.v1.Saver
+	(*TalkStart)(nil),        // 21: ptt.v1.TalkStart
+	(*TalkEnd)(nil),          // 22: ptt.v1.TalkEnd
+	(*TalkAck)(nil),          // 23: ptt.v1.TalkAck
+	(*BufferedTalk)(nil),     // 24: ptt.v1.BufferedTalk
+	(*TalkKept)(nil),         // 25: ptt.v1.TalkKept
+	(*TalkState)(nil),        // 26: ptt.v1.TalkState
+	(*ClipSegment)(nil),      // 27: ptt.v1.ClipSegment
 }
 var file_proto_ptt_proto_depIdxs = []int32{
 	7,  // 0: ptt.v1.Frame.envelope:type_name -> ptt.v1.Envelope
@@ -2299,31 +2512,34 @@ var file_proto_ptt_proto_depIdxs = []int32{
 	14, // 5: ptt.v1.Frame.pong:type_name -> ptt.v1.Pong
 	15, // 6: ptt.v1.Frame.queue_empty:type_name -> ptt.v1.QueueEmpty
 	16, // 7: ptt.v1.Frame.presence:type_name -> ptt.v1.Presence
-	18, // 8: ptt.v1.Frame.talk_start:type_name -> ptt.v1.TalkStart
-	23, // 9: ptt.v1.Frame.talk_state:type_name -> ptt.v1.TalkState
-	24, // 10: ptt.v1.Frame.clip_segment:type_name -> ptt.v1.ClipSegment
-	19, // 11: ptt.v1.Frame.talk_end:type_name -> ptt.v1.TalkEnd
-	20, // 12: ptt.v1.Frame.talk_ack:type_name -> ptt.v1.TalkAck
-	21, // 13: ptt.v1.Frame.buffered_talk:type_name -> ptt.v1.BufferedTalk
+	21, // 8: ptt.v1.Frame.talk_start:type_name -> ptt.v1.TalkStart
+	26, // 9: ptt.v1.Frame.talk_state:type_name -> ptt.v1.TalkState
+	27, // 10: ptt.v1.Frame.clip_segment:type_name -> ptt.v1.ClipSegment
+	22, // 11: ptt.v1.Frame.talk_end:type_name -> ptt.v1.TalkEnd
+	23, // 12: ptt.v1.Frame.talk_ack:type_name -> ptt.v1.TalkAck
+	24, // 13: ptt.v1.Frame.buffered_talk:type_name -> ptt.v1.BufferedTalk
 	17, // 14: ptt.v1.Frame.hear_state:type_name -> ptt.v1.HearState
-	22, // 15: ptt.v1.Frame.talk_kept:type_name -> ptt.v1.TalkKept
-	2,  // 16: ptt.v1.Envelope.type:type_name -> ptt.v1.Envelope.Type
-	7,  // 17: ptt.v1.Send.envelopes:type_name -> ptt.v1.Envelope
-	0,  // 18: ptt.v1.Send.push_kind:type_name -> ptt.v1.PushKind
-	11, // 19: ptt.v1.Send.group_devices:type_name -> ptt.v1.UserDevices
-	3,  // 20: ptt.v1.SendResult.status:type_name -> ptt.v1.SendResult.Status
-	11, // 21: ptt.v1.SendResult.devices:type_name -> ptt.v1.UserDevices
-	12, // 22: ptt.v1.UserDevices.devices:type_name -> ptt.v1.ActiveDevice
-	1,  // 23: ptt.v1.Presence.hear:type_name -> ptt.v1.Hear
-	1,  // 24: ptt.v1.HearState.hear:type_name -> ptt.v1.Hear
-	4,  // 25: ptt.v1.TalkState.event:type_name -> ptt.v1.TalkState.Event
-	5,  // 26: ptt.v1.TalkState.end_reason:type_name -> ptt.v1.TalkState.EndReason
-	3,  // 27: ptt.v1.TalkState.refusal:type_name -> ptt.v1.SendResult.Status
-	28, // [28:28] is the sub-list for method output_type
-	28, // [28:28] is the sub-list for method input_type
-	28, // [28:28] is the sub-list for extension type_name
-	28, // [28:28] is the sub-list for extension extendee
-	0,  // [0:28] is the sub-list for field type_name
+	25, // 15: ptt.v1.Frame.talk_kept:type_name -> ptt.v1.TalkKept
+	18, // 16: ptt.v1.Frame.saving_battery:type_name -> ptt.v1.SavingBattery
+	19, // 17: ptt.v1.Frame.savers:type_name -> ptt.v1.Savers
+	2,  // 18: ptt.v1.Envelope.type:type_name -> ptt.v1.Envelope.Type
+	7,  // 19: ptt.v1.Send.envelopes:type_name -> ptt.v1.Envelope
+	0,  // 20: ptt.v1.Send.push_kind:type_name -> ptt.v1.PushKind
+	11, // 21: ptt.v1.Send.group_devices:type_name -> ptt.v1.UserDevices
+	3,  // 22: ptt.v1.SendResult.status:type_name -> ptt.v1.SendResult.Status
+	11, // 23: ptt.v1.SendResult.devices:type_name -> ptt.v1.UserDevices
+	12, // 24: ptt.v1.UserDevices.devices:type_name -> ptt.v1.ActiveDevice
+	1,  // 25: ptt.v1.Presence.hear:type_name -> ptt.v1.Hear
+	1,  // 26: ptt.v1.HearState.hear:type_name -> ptt.v1.Hear
+	20, // 27: ptt.v1.Savers.users:type_name -> ptt.v1.Saver
+	4,  // 28: ptt.v1.TalkState.event:type_name -> ptt.v1.TalkState.Event
+	5,  // 29: ptt.v1.TalkState.end_reason:type_name -> ptt.v1.TalkState.EndReason
+	3,  // 30: ptt.v1.TalkState.refusal:type_name -> ptt.v1.SendResult.Status
+	31, // [31:31] is the sub-list for method output_type
+	31, // [31:31] is the sub-list for method input_type
+	31, // [31:31] is the sub-list for extension type_name
+	31, // [31:31] is the sub-list for extension extendee
+	0,  // [0:31] is the sub-list for field type_name
 }
 
 func init() { file_proto_ptt_proto_init() }
@@ -2348,6 +2564,8 @@ func file_proto_ptt_proto_init() {
 		(*Frame_BufferedTalk)(nil),
 		(*Frame_HearState)(nil),
 		(*Frame_TalkKept)(nil),
+		(*Frame_SavingBattery)(nil),
+		(*Frame_Savers)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -2355,7 +2573,7 @@ func file_proto_ptt_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_ptt_proto_rawDesc), len(file_proto_ptt_proto_rawDesc)),
 			NumEnums:      6,
-			NumMessages:   19,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

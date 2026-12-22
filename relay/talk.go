@@ -223,7 +223,10 @@ func (r *Relay) talkStart(ctx context.Context, c *conn, start *pb.TalkStart) err
 		started := &pb.TalkState{Event: pb.TalkState_STARTED, BurstId: b.id, TalkerUser: from.User,
 			TalkerDevice: uint32(from.Number), Peer: l.peer, Group: b.group, StartedAt: b.started.UnixMilli(), Urgent: b.urgent}
 		if !r.live(l.device, talkFrame(started)) {
-			r.Push.Queued(l.device, push.Talk)
+			// Saving battery: the push's own message wakes it, once.
+			if b.urgent || !r.Saving(l.device) {
+				r.Push.Queued(l.device, push.Talk)
+			}
 			continue
 		}
 		d := l.device
@@ -232,7 +235,7 @@ func (r *Relay) talkStart(ctx context.Context, c *conn, start *pb.TalkStart) err
 			r.talkMu.Lock()
 			acked := b.acked[d]
 			r.talkMu.Unlock()
-			if !acked {
+			if !acked && (b.urgent || !r.Saving(d)) {
 				r.Push.Urgent(d, push.Talk)
 			}
 		}))
