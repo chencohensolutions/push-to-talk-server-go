@@ -49,6 +49,12 @@ message Frame {
     // Server to device: a push of this device's user was kept for members who weren't in the talk room (the sender
     // sees it as a bubble and can take it back: deleteTalkBuffer). Live only; sent again when the device connects.
     TalkKept talk_kept = 16;
+    // Device to server: this device is saving its battery, or no longer (docs/messaging.md, "Saving battery"). Sent only
+    // after the server's own Savers came, which is how a phone knows that this server takes it.
+    SavingBattery saving_battery = 17;
+    // Server to device: every contact and group member who is saving battery now; whoever isn't listed isn't. Sent when
+    // the device connects (the empty list too) and when it changes. Live only.
+    Savers savers = 18;
   }
 }
 
@@ -137,6 +143,9 @@ message Send {
   // other recipient gets no push (the envelope is still queued for them). A phone asking a group's member for the
   // original of something they shared wakes only that member. Empty: push_kind applies to every recipient.
   string push_user = 7;
+  // Wake the devices that are saving battery too (docs/messaging.md, "Saving battery"): an urgent push, or the sender
+  // chose Connect anyway. Without it such a device gets only the pushes for messages and calls.
+  bool wake_saving = 8;
 }
 
 // The kinds of wake-up a Send asks for. The FCM data message carries only the kind's name ("message", "sync",
@@ -251,6 +260,24 @@ enum Hear {
 
 message HearState {
   Hear hear = 1;
+}
+
+// A device's own word that its battery is low and it saves it (2026-12-22, hen: "each user handles their own battery
+// saving strategy"). The server keeps it while the device is away, and leaves out the wake-ups that can wait.
+message SavingBattery {
+  bool saving = 1;
+  // Its user lets others connect it anyway when it is important to them (Send.wake_saving).
+  bool connect = 2;
+}
+
+message Savers {
+  repeated Saver users = 1;
+}
+
+// A user all of whose devices are saving battery. Never the percent.
+message Saver {
+  string user = 1;
+  bool connect = 2;
 }
 
 // A talker's phone takes the floor of one conversation: a contact (peer) or a group (group), one of the two.

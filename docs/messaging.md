@@ -160,6 +160,7 @@ without one, `403` for a certificate outside the registry. Every message is bina
 | `Ping { id }` / `Pong { id }` | either way | answered with the same id |
 | `QueueEmpty` | server → device | everything queued at connect was sent; what follows is live |
 | `Presence { user online last_seen }` | server → device | a contact came online or went offline ("Presence" below) |
+| `SavingBattery { saving connect }` / `Savers { users }` | device → server / server → device | who saves battery ("Saving battery" below) |
 
 Envelope types: `PREKEY_MESSAGE`, `MESSAGE`, `SENDER_KEY_MESSAGE` (libsignal's), `PROVISIONING` (linking), and four
 the server makes, `IDENTITY_KEY_CHANGED`, `PAIRED`, `GROUP_CHANGED` and `ARRIVED` (an arrival watch told, "Arrival
@@ -256,6 +257,8 @@ may demote high-priority pushes that end in no notification (the app logs the pr
 that leaves it unset is `sync`. The envelopes the server makes (`PAIRED`, `IDENTITY_KEY_CHANGED`, `GROUP_CHANGED`)
 push `sync`, but `ARRIVED` pushes `message` to the one device that set the watch: its phone shows a notification for
 it ("Arrival watches" below); Presence frames are never queued and never push.
+
+A device saving its battery gets fewer of these ("Saving battery" below).
 
 **What FCM gets.** One message per device:
 
@@ -366,6 +369,24 @@ sends a `Presence` frame with `hear` to their contacts when it changed (under th
 contacts; unlike presence it hides one way only. The server only passes the word on: what a phone does with it
 (badges, the chips while pushing) and whether a push was heard (an end-to-end message between the phones) are the
 app's.
+
+### Saving battery (2026-12-22, hen: "each user handles their own battery saving strategy")
+
+A phone whose battery is low says so itself, and the server leaves out the wake-ups that can wait. When it does (at
+15%, not charging) is the app's own rule and its user's setting; the server never learns the percent.
+
+- **`SavingBattery {saving connect}`** (device to server): sent on every connection and when it changes. `connect`:
+  its user lets contacts connect the phone all the same. A phone sends it only once a `Savers` frame came on that
+  connection, which is how it knows that the server takes it. Kept in `ptt.db` (`saving`), since it matters most while
+  the phone is away; it stands 24 hours unless said again, and goes with the device's revocation.
+- **`Savers {users {user connect}}`** (server to device): everyone the device's user may know of who saves battery, the
+  whole list each time: on every connection (empty too) and when it changes. That is contacts and members of a common
+  group, neither side blocked; `setPresenceVisible` doesn't hide it, since a push to them will wait. A user is listed
+  only while **all** their active devices save: another one would still play a push.
+- **What still wakes the phone**: `message` and `call` pushes, `server_moved`, a `talk` push as a `message` (the burst is
+  kept there as one), a burst marked urgent, and any Send with **`wake_saving`** (Connect anyway, an urgent push).
+- **What waits for its next connection**: `sync`, `warm` and `media`, the extra wake for a burst's start or for what the
+  talk buffer kept, and `app_update`. Nothing is dropped: the envelopes are in the queue as always.
 
 ## Talk
 

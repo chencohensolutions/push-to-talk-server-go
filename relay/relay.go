@@ -76,6 +76,8 @@ type Relay struct {
 	lastSeen map[string]time.Time
 	// hear is what each online user's phone last said of whether they can hear talk (HearState).
 	hear map[string]pb.Hear
+	// The devices that said they save their battery (saving.go).
+	saving map[store.Device]store.Saving
 
 	// Talk: the floor of each conversation held now, and the bursts whose clip is still open, by id.
 	talkMu sync.Mutex
@@ -87,9 +89,11 @@ type Relay struct {
 
 // New is a relay over these stores.
 func New(users *auth.Users, registry *enroll.Registry, st *store.Store, book *contacts.Book, queueTTL time.Duration, now func() time.Time) *Relay {
-	return &Relay{Users: users, Registry: registry, Store: st, Book: book, QueueTTL: queueTTL, Now: now,
+	r := &Relay{Users: users, Registry: registry, Store: st, Book: book, QueueTTL: queueTTL, Now: now,
 		conns: map[store.Device]*conn{}, online: map[string]bool{}, lastSeen: map[string]time.Time{}, hear: map[string]pb.Hear{},
-		floors: map[string]*burst{}, bursts: map[string]*burst{}, calls: map[string]call{}}
+		floors: map[string]*burst{}, bursts: map[string]*burst{}, calls: map[string]call{}, saving: map[store.Device]store.Saving{}}
+	r.loadSaving()
+	return r
 }
 
 // Refusal is why the relay won't route between two users, named as SendResult.Status and the GraphQL error codes.
@@ -466,6 +470,7 @@ func (r *Relay) Revoked(user string) {
 	r.leaveRooms(user, exists, enrolled)
 	forget := func(d store.Device) {
 		r.Push.Forget(d)
+		r.forgetSaving(d)
 		if err := r.Store.ForgetKeys(d); err != nil {
 			log.Printf("Forgetting the keys of device %d of %s: %v", d.Number, d.User, err)
 		}
@@ -514,6 +519,7 @@ const orphanAge = time.Hour
 
 // Sweep deletes the envelopes older than QueueTTL, and what is kept for devices no longer enrolled.
 func (r *Relay) Sweep() {
+	r.expireSaving()
 	if n, err := r.Store.Expire(r.Now().Add(-r.QueueTTL)); err != nil {
 		log.Printf("Expiring the queue: %v", err)
 	} else if n > 0 {
