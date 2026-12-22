@@ -26,7 +26,7 @@ The docs describe what is built, and must be kept in step with the code in the s
   `replaceIdentityKey`), pairing tokens and `pairs.json` (`confirmPair`, `unpair`, `block`, `contacts`), the `/ws`
   protocol (`proto/ptt.proto`) with its Send rules (NOT_PAIRED, STALE_DEVICES, BLOCKED), push (`registerPush`,
   `push_kind`, the FCM data message, priorities, debounce), presence (`presence`, the `Presence` frame,
-  `setPresenceVisible`), talk (floor control, `TalkStart`/`TalkState`/`ClipSegment`), live talk (`talkToken`, `/rtc`, rooms), calls (`callToken`), saved calls (`callRecording`, the recorder), blobs (`/blob/<id>`: clips,
+  `setPresenceVisible`), saving battery (`SavingBattery`, `Savers`, `Send.wake_saving`), talk (floor control, `TalkStart`/`TalkState`/`ClipSegment`), live talk (`talkToken`, `/rtc`, rooms), calls (`callToken`), saved calls (`callRecording`, the recorder), blobs (`/blob/<id>`: clips,
   voice messages, attachments), the queue in `ptt.db`, arrival watches ("Tell me when" › It arrives: `watchArrival`,
   the `ARRIVED` envelope), linking (PROVISIONING) and what revocation does to a socket.
 - [docs/install.md](docs/install.md): `ptt-server setup`, app updates (`app_releases`, `appRelease`, the `app_update` push), LiveKit (`livekit`, its files, the program), the `fcm` setting and its service-account key, the Windows

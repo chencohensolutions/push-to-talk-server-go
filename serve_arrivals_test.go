@@ -201,6 +201,37 @@ func TestAnArrivalWatchTellsTheAskingPhoneOnce(t *testing.T) {
 	}
 }
 
+// "Tell me when" goes on working at a low battery, both ways (2026-12-22, hen): the asking phone is woken by the news
+// though it saves its battery, and one that saves it is woken for the message that is waited for.
+func TestAnArrivalReachesAPhoneSavingBattery(t *testing.T) {
+	env, fcm := newPushEnv(t)
+	henPhone, henTablet, danaPhone, henSocket, tabletSocket, danaSocket := pushedPair(t, env)
+	env.registerPush(t, henPhone, "hen-token", true)
+	env.registerPush(t, danaPhone, "dana-token", true)
+	henSocket.takeAll(t)
+	tabletSocket.takeAll(t)
+	danaSocket.takeAll(t)
+	henSocket.savingBattery(t, true, false)
+	danaSocket.savingBattery(t, true, false)
+	henSocket.saversAre(t, "dana")
+	env.closeSocket(t, danaSocket, danaPhone)
+
+	henSocket.sendKind(t, pb.PushKind_PUSH_MESSAGE, dev(danaPhone), dev(henTablet))
+	if m := fcm.next(t); m.Token != "dana-token" || m.Data["kind"] != "message" {
+		t.Fatalf("dana's push: %+v", m)
+	}
+	if code := env.watchArrival(t, henPhone, "dana", "", true); code != "" {
+		t.Fatal(code)
+	}
+	env.closeSocket(t, henSocket, henPhone)
+	danaSocket = env.socket(t, danaPhone)
+	danaSocket.takeAll(t)
+	if m := fcm.next(t); m.Token != "hen-token" || m.Data["kind"] != "message" || m.Android.Priority != "HIGH" {
+		t.Fatalf("hen's push: %+v", m)
+	}
+	env.socket(t, henPhone).arrived(t)
+}
+
 // An envelope that leaves the queue without being taken (expired, its device revoked) never arrived: the watch
 // waits, and a new device of the contact that never got it doesn't count either.
 func TestExpiryAndRevocationAreNoArrival(t *testing.T) {

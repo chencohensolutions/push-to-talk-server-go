@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/chencohensolutions/push-to-talk-server-go/auth"
@@ -43,6 +44,8 @@ type conn struct {
 	// live holds frames that aren't queued (talk, clip segments), written in order by liveWriter.
 	live   chan []byte
 	cancel context.CancelFunc
+	// savers is held while the list of who saves battery is worked out and written (tellSavers).
+	savers sync.Mutex
 }
 
 // liveQueue is how many live frames wait for one connection; past it, a slow device misses them.
@@ -138,6 +141,7 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	go liveWriter(ctx, c)
 	// Pushes kept for this user while the device was away: told now (TellUnread).
 	go r.TellUnread(c.device)
+	go r.tellSavers(c)
 	err = r.read(ctx, c)
 	if status := websocket.CloseStatus(err); status == -1 && !errors.Is(err, context.Canceled) {
 		log.Printf("/ws: device %d of %s: %v", c.device.Number, c.device.User, err)
@@ -266,8 +270,10 @@ func (r *Relay) read(ctx context.Context, c *conn) error {
 			r.talkAck(c, f.TalkAck)
 		case *pb.Frame_HearState:
 			r.setHear(c.device.User, f.HearState.GetHear())
+		case *pb.Frame_SavingBattery:
+			r.setSaving(c.device, f.SavingBattery)
 		default:
-			c.ws.Close(websocket.StatusPolicyViolation, "a device sends Send, Ack, Ping, Pong, HearState and the talk frames")
+			c.ws.Close(websocket.StatusPolicyViolation, "a device sends Send, Ack, Ping, Pong, HearState, SavingBattery and the talk frames")
 			return nil
 		}
 	}

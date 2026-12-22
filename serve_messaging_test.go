@@ -155,6 +155,9 @@ type socket struct {
 	frames  chan *pb.Frame
 	closed  chan error
 	backlog []*pb.Frame
+	// savers holds the lists of who saves battery apart (serve_saving_test.go): one comes on every connection, at no
+	// set place among the other frames.
+	savers chan *pb.Savers
 }
 
 // socket connects p to /ws over HTTP/1.1, as OkHttp's WebSocket does.
@@ -174,7 +177,7 @@ func (e *testEnv) socket(t *testing.T, p *phone) *socket {
 		t.Fatalf("/ws for %s.%d: %v (%d)", p.user, p.number, err, status)
 	}
 	ws.SetReadLimit(8 << 20)
-	s := &socket{ws: ws, frames: make(chan *pb.Frame, 100), closed: make(chan error, 1)}
+	s := &socket{ws: ws, frames: make(chan *pb.Frame, 100), closed: make(chan error, 1), savers: make(chan *pb.Savers, 100)}
 	go func() {
 		for {
 			_, data, err := ws.Read(context.Background())
@@ -188,6 +191,10 @@ func (e *testEnv) socket(t *testing.T, p *phone) *socket {
 				s.closed <- err
 				close(s.frames)
 				return
+			}
+			if list := f.GetSavers(); list != nil {
+				s.savers <- list
+				continue
 			}
 			s.frames <- &f
 		}
