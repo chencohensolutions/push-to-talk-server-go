@@ -565,6 +565,9 @@ devices only:
   anyone else. With `?peer=` or `?group=` only from that conversation: the file is deleted when no conversation is
   left.
 
+A file that a user's backup still waits for ([backup.md](backup.md)) is kept past `blob_days` and never deleted to make room;
+one its maker deletes can't be read by anyone from then on, and goes once their Journal has it.
+
 ## The queue
 
 `ptt.db` (`database_file`), SQLite through `modernc.org/sqlite` (pure Go, no cgo), one row per (recipient device,
@@ -581,6 +584,10 @@ picture's preview and original, and who asked whom for an original), the type of
 each device's FCM token, when each user is connected, and the IP addresses. Google sees that a device was woken, when,
 and the kind (`message` or `sync`), nothing else. Never the content: text, receipts, typing, sync messages and key
 messages are all ciphertext of the same kinds.
+
+The exception is a user who connected their own Journal to back their account up into: their phone sends this server the
+key of each picture, video and voice message in their chats, with the message's chat, sender and caption, and the server
+opens the file on its way to Journal and then forgets the key ([backup.md](backup.md)).
 
 ## Talk buffer: the server buffer for pushes (2026-11-25, hen: "server buffer", "send each push once")
 

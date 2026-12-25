@@ -47,6 +47,9 @@ type AppConfig struct {
 	PairsFile string `json:"pairs_file"`
 	// Who is in which group (default groups.json): routing for group messages (docs/messaging.md, "Groups").
 	GroupsFile string `json:"groups_file"`
+	// The Journal each user backs their account up into (default journals.json), with the key this server signs in to it
+	// with: a secret (docs/backup.md).
+	JournalsFile string `json:"journals_file"`
 	// The SQLite database (default ptt.db): the devices' public prekeys and the message queue.
 	DatabaseFile string `json:"database_file"`
 	// The folder of clips and attachments, ciphertext only (default blobs).
@@ -175,6 +178,7 @@ const (
 	DefaultPairsFile      = "pairs.json"
 	DefaultGroupsFile     = "groups.json"
 	DefaultInvitesFile    = "invites.json"
+	DefaultJournalsFile   = "journals.json"
 	DefaultDatabaseFile   = "ptt.db"
 	DefaultQueueDays      = 30
 	DefaultBlobDir        = "blobs"
@@ -313,6 +317,9 @@ func (c AppConfig) WithDefaults() AppConfig {
 	}
 	if c.InvitesFile == "" {
 		c.InvitesFile = DefaultInvitesFile
+	}
+	if c.JournalsFile == "" {
+		c.JournalsFile = DefaultJournalsFile
 	}
 	if c.DatabaseFile == "" {
 		c.DatabaseFile = DefaultDatabaseFile

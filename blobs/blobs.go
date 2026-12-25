@@ -3,7 +3,8 @@
 // grows while its burst lasts (one record per ClipSegment) and readers follow it until its last segment; a file
 // (a voice message, an attachment, a shared picture's preview or original) is uploaded with PUT, resumably, and an
 // open file grows while it is uploaded, readers following it. They are deleted blob_days after they were made; a
-// shared original (Keep "media") media_days after it was made. The server never holds a key to them. See
+// shared original (Keep "media") media_days after it was made. The server never holds a key to them, but
+// for a file on its way to a user's Journal (package backup). See
 // docs/messaging.md, "Talk" and "Blobs".
 package blobs
 
@@ -115,6 +116,9 @@ type Meta struct {
 	// For a TalkBuffer: the push's burst id (the talker's floor when it was kept), so a reader told later (its device
 	// away then) can match it with the push's "clip start" message.
 	Burst string `json:"burst,omitempty"`
+	// Its maker deleted it, or no conversation is left, while a member's backup still waited for it (SetHeld): nobody
+	// can read it any more, and it goes once the backup has it (package backup).
+	Dropped bool `json:"dropped,omitempty"`
 
 	writing bool // an upload is going on
 }
@@ -165,6 +169,8 @@ type Store struct {
 
 	mu    sync.Mutex
 	metas map[string]*Meta
+	// held are the files a user's backup waits for (SetHeld).
+	held map[string]bool
 	// grew is closed and replaced whenever a blob grows or completes, waking readers that follow it.
 	grew map[string]chan struct{}
 }
@@ -274,7 +280,7 @@ func (s *Store) Create(m Meta) error {
 func (s *Store) SetOnly(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	m, ok := s.metas[id]
+	m, ok := s.known(id)
 	if !ok || m.Kind != File {
 		return ErrNotFound
 	}
@@ -292,7 +298,7 @@ func (s *Store) FilesOf(user string) []Meta {
 	defer s.mu.Unlock()
 	var out []Meta
 	for _, m := range s.metas {
-		if m.Kind == File && m.Owner == user && m.Complete {
+		if m.Kind == File && m.Owner == user && m.Complete && !m.Dropped {
 			out = append(out, *m)
 		}
 	}
@@ -309,11 +315,57 @@ func (s *Store) FilesOf(user string) []Meta {
 func (s *Store) Get(id string) (Meta, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	m, ok := s.known(id)
+	if !ok {
+		return Meta{}, false
+	}
+	return *m, true
+}
+
+// known is blob id for everyone but a backup: not one that was dropped. Called under mu.
+func (s *Store) known(id string) (*Meta, bool) {
+	m, ok := s.metas[id]
+	if !ok || m.Dropped {
+		return nil, false
+	}
+	return m, true
+}
+
+// SetHeld says which blobs users' backups wait for (package backup), in place of those said before. A complete one
+// isn't deleted by time or to make room, and one its maker deletes is kept, unreadable, until it is held no more.
+func (s *Store) SetHeld(ids map[string]bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.held = ids
+	for id, m := range s.metas {
+		if m.Dropped && !ids[id] {
+			s.remove(id)
+		}
+	}
+}
+
+// ForBackup is blob id's meta also when it was dropped: only for the backup that holds it.
+func (s *Store) ForBackup(id string) (Meta, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	m, ok := s.metas[id]
 	if !ok {
 		return Meta{}, false
 	}
 	return *m, true
+}
+
+// drop removes blob id, or hides it while a backup holds it. Called under mu.
+func (s *Store) drop(id string) {
+	m, ok := s.metas[id]
+	if !ok || !s.held[id] || !m.Complete {
+		s.remove(id)
+		return
+	}
+	m.Dropped, m.Peer, m.Group, m.Shares = true, "", "", nil
+	if err := s.saveMeta(m); err != nil {
+		log.Printf("Blob %s: deleted, and kept for a backup only until the server restarts: %v", id, err)
+	}
 }
 
 func (s *Store) notify(id string) {
@@ -414,7 +466,7 @@ func (s *Store) Finish(id string) error {
 // with its last byte; an open file when last is set (Blob-Last) and all of r has arrived.
 func (s *Store) Write(id string, offset int64, r io.Reader, last bool) (int64, error) {
 	s.mu.Lock()
-	m, ok := s.metas[id]
+	m, ok := s.known(id)
 	if !ok {
 		s.mu.Unlock()
 		return 0, ErrNotFound
@@ -496,7 +548,7 @@ func (s *Store) OpenData(id string) (*os.File, error) { return os.Open(s.dataPat
 func (s *Store) Delete(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.remove(id)
+	s.drop(id)
 }
 
 // Share makes file id readable in conversation c too, and starts its keeping time again (the new conversation gets
@@ -504,7 +556,7 @@ func (s *Store) Delete(id string) {
 func (s *Store) Share(id string, c Conversation) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	m, ok := s.metas[id]
+	m, ok := s.known(id)
 	if !ok || m.Kind != File {
 		return ErrNotFound
 	}
@@ -523,13 +575,13 @@ func (s *Store) Share(id string, c Conversation) error {
 func (s *Store) Unshare(id string, c Conversation) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	m, ok := s.metas[id]
+	m, ok := s.known(id)
 	if !ok {
 		return false
 	}
 	left := slices.DeleteFunc(m.Conversations(), func(x Conversation) bool { return x == c })
 	if len(left) == 0 {
-		s.remove(id)
+		s.drop(id)
 		return false
 	}
 	m.Peer, m.Group, m.Shares = left[0].Peer, left[0].Group, left[1:]
@@ -590,7 +642,7 @@ func (s *Store) remove(id string) {
 
 // Expire deletes the clips and attachments made before before, the shared media (Keep "media") made before
 // mediaBefore (zero: never; 2026-11-28, hen: "keep forever everything"), and the files whose upload stopped staleUpload
-// ago unfinished (a live film is ended there instead: Meta.Live), and answers how many. A saved
+// ago unfinished (a live film is ended there instead: Meta.Live), and answers how many. Not what a backup holds (SetHeld). A saved
 // call's tracks are deleted on their own schedule (ExpireTracks), not here.
 func (s *Store) Expire(before, mediaBefore time.Time) int {
 	s.mu.Lock()
@@ -598,7 +650,7 @@ func (s *Store) Expire(before, mediaBefore time.Time) int {
 	stale := s.now().Add(-staleUpload)
 	n := 0
 	for id, m := range s.metas {
-		if m.Kind == Track || m.Kind == TalkBuffer || m.writing {
+		if m.Kind == Track || m.Kind == TalkBuffer || m.writing || (s.held[id] && m.Complete) {
 			continue
 		}
 		cutoff := before
@@ -643,7 +695,7 @@ func (s *Store) makeRoom(n int64) bool {
 	var evictable []*Meta
 	for _, m := range s.metas {
 		total += m.Size
-		if m.Kind == File && !m.writing && !m.Only {
+		if m.Kind == File && !m.writing && !m.Only && !(s.held[m.ID] && m.Complete) {
 			evictable = append(evictable, m)
 		} else {
 			kept += m.Size
@@ -680,7 +732,7 @@ func (m *Meta) lastUse() time.Time {
 func (s *Store) Fetched(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	m, ok := s.metas[id]
+	m, ok := s.known(id)
 	if !ok || m.Kind != File {
 		return
 	}

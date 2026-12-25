@@ -65,15 +65,16 @@ CREATE INDEX IF NOT EXISTS queue_created ON queue (created_at);
 
 // Open opens (or makes) the database at path.
 func Open(path string) (*Store, error) {
+	// secure_delete: what is deleted is overwritten with zeros, for the file keys of the backup (backup.go).
 	// _txlock=immediate: a transaction takes the write lock when it begins, so two never deadlock upgrading theirs.
 	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)"+
-		"&_pragma=synchronous(NORMAL)&_txlock=immediate")
+		"&_pragma=synchronous(NORMAL)&_pragma=secure_delete(ON)&_txlock=immediate")
 	if err != nil {
 		return nil, err
 	}
 	// One connection: writes are serialised anyway, and every caller reads its rows to the end before the next query.
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(schema + arrivalsSchema + savingSchema); err != nil {
+	if _, err := db.Exec(schema + arrivalsSchema + savingSchema + backupSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}

@@ -43,6 +43,7 @@ devices.revoked.json
 pairs.json
 groups.json
 invites.json
+journals.json
 ptt.db
 ptt.db-*
 server.log
