@@ -391,6 +391,7 @@ pinned key) at any address. See the client repo's docs.
   "users_file": "users.json",                   // optional (default)
   "devices_file": "devices.json",               // optional (default)
   "pairs_file": "pairs.json",                   // optional (default): pairs and blocks (messaging.md)
+  "journals_file": "journals.json",             // optional (default): the users' Journals, with keys: a secret (backup.md)
   "groups_file": "groups.json",                 // optional (default): who is in which group (messaging.md)
   "blob_dir": "blobs",                          // optional (default): clips and attachments, ciphertext
   "blob_days": 30,                              // optional (default): how long they are kept

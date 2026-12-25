@@ -1,0 +1,140 @@
+# --- Backup into Journal ---------------------------------------------------------------------------------------------
+# See docs/backup.md. A user may connect their own Journal server, on this computer or another: this server then hands it
+# the pictures, videos and voice messages of the user's chats, opened, to be kept forever. The user's phones send the key
+# of each file for that, which is forgotten once Journal has the file. Without a connected Journal no key ever comes here.
+#
+# Errors a device acts on carry a code in extensions.code: NOT_ENROLLED, INVALID_LINK, INVALID_CODE, RATE_LIMITED,
+# JOURNAL_UNREACHABLE, NO_JOURNAL, INVALID_FILE, BACKUP_FULL.
+
+extend type Query {
+  "How the caller's backup is: which Journal, and how many files wait or are saved."
+  backup: Backup!
+  "How far files are that the caller's phones asked for, by BackupFileState.id; one never asked for is left out."
+  backupStates(ids: [ID!]!): [BackupFileState!]!
+}
+
+extend type Mutation {
+  """
+  Connects the caller's account to the Journal that made link (ptt://journal?…, from the Journal app), in place of the
+  one connected. The connection is the account's, not the phone's: the user's other phones, and the next one, have it too.
+  """
+  connectJournal(link: String!): Backup!
+  "Ends it: this server's pass is given back and the keys of what still waits are forgotten. What Journal has stays there."
+  disconnectJournal: Backup!
+  "Has the caller's files wait (true), or go again (false)."
+  pauseBackup(paused: Boolean!): Backup!
+  """
+  Files to back up, at most 100, each with its key. The states are answered in the same order. Asking again is safe and
+  sends nothing twice: a phone keeps a file on its list until it is SAVED.
+  """
+  backUpFiles(files: [BackupFileInput!]!): [BackupFileState!]!
+}
+
+type Backup {
+  "The Journal connected; null when none is."
+  journal: BackupJournal
+  "The user has it wait (pauseBackup)."
+  paused: Boolean!
+  "Files whose keys are here and that Journal doesn't have yet."
+  waiting: Int!
+  saved: Int!
+  "Files that were already gone from this server, and files that couldn't be opened or that Journal won't take."
+  gone: Int!
+  failed: Int!
+  lastSavedAt: Time
+  "Why files wait, when something is wrong; null while all is well."
+  problem: BackupProblem
+}
+
+type BackupJournal {
+  "The user's name in Journal."
+  owner: String!
+  "The Journal server's id, as Journal shows it."
+  serverId: String!
+  connectedAt: Time!
+}
+
+enum BackupProblem {
+  "The Journal server doesn't answer; this server tries again by itself."
+  UNREACHABLE
+  "Talk was disconnected in Journal: connect it again."
+  DISCONNECTED
+  "The Journal server's disk is full."
+  NO_SPACE
+  "The Journal server answers with errors; this server tries again by itself."
+  JOURNAL_ERROR
+}
+
+type BackupFileState {
+  "The file in its message: the message's id, a slash and the blob's id."
+  id: ID!
+  state: BackupState!
+}
+
+enum BackupState {
+  "Its key is here; it goes to Journal when it can."
+  WAITING
+  "Journal has it."
+  SAVED
+  "This server doesn't have the file (any more), or the caller may not read it. The phone may upload it again and ask again."
+  GONE
+  "The key doesn't open it, or Journal won't take it. Asking again tries again."
+  FAILED
+}
+
+"How a file was sealed by the phone that sent it."
+enum BackupPart {
+  "A shared picture's or video's file: a preview, a video's clip or an original. Its key is the part's own."
+  MEDIA
+  "A voice message; Journal gets it as an Ogg Opus file."
+  VOICE
+}
+
+enum BackupKind {
+  PHOTO
+  VIDEO
+  AUDIO
+}
+
+input BackupFileInput {
+  "Its blob on this server (/blob/<id>), which the caller can read."
+  blob: ID!
+  part: BackupPart!
+  "The key of this one file, 32 bytes, base64: never the key of its message or of a chat."
+  key: String!
+  "The name it is kept by, for what its bytes are: 20261103_120000.jxl for the JPEG XL preview of a JPEG."
+  fileName: String!
+  mimeType: String!
+  kind: BackupKind!
+  takenAt: Time
+  width: Int
+  height: Int
+  durationMs: Int
+  "For a preview that shows the whole of its original: the original, which takes its place when it comes."
+  previewOf: BackupOriginalInput
+  message: BackupMessageInput!
+}
+
+input BackupOriginalInput {
+  "Lowercase hex."
+  sha256: String!
+  size: Int!
+  fileName: String!
+}
+
+"The message a file was in, as the phone shows it."
+input BackupMessageInput {
+  id: ID!
+  "The file's place among the message's files, from 0."
+  item: Int!
+  "The chat: a contact's user, or a group's id; and its name on the phone."
+  chat: ID!
+  chatName: String!
+  "Who sent it, and their name on the phone; mine: the caller did."
+  from: ID!
+  fromName: String!
+  mine: Boolean!
+  sentAt: Time!
+  "Its words, or the file's own."
+  caption: String
+}

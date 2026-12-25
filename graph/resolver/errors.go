@@ -90,3 +90,19 @@ const (
 	// CodeNotRecording: logCallEvent for a call that isn't being kept now.
 	CodeNotRecording = "NOT_RECORDING"
 )
+
+// Codes of the backup fields (backup.graphql).
+const (
+	// CodeInvalidLink: connectJournal with something that isn't a link Journal made.
+	CodeInvalidLink = "INVALID_LINK"
+	// CodeInvalidCode: connectJournal with a link whose code is wrong, used or expired.
+	CodeInvalidCode = "INVALID_CODE"
+	// CodeJournalUnreachable: connectJournal with a link to a Journal server this server can't reach.
+	CodeJournalUnreachable = "JOURNAL_UNREACHABLE"
+	// CodeNoJournal: the user has no Journal connected.
+	CodeNoJournal = "NO_JOURNAL"
+	// CodeInvalidFile: backUpFiles with a file described wrongly.
+	CodeInvalidFile = "INVALID_FILE"
+	// CodeBackupFull: too many of the user's files wait already.
+	CodeBackupFull = "BACKUP_FULL"
+)
