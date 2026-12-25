@@ -132,6 +132,15 @@ var ErrNotFound = errors.New("no record of the server in the DHT")
 
 // Lookup is the record the server with DHT key and fingerprint published, the newest the DHT has.
 func (n *Node) Lookup(ctx context.Context, key ed25519.PublicKey, fingerprint string) (Record, error) {
+	return n.lookup(ctx, key, fingerprint, salt, sealInfo)
+}
+
+// LookupJournal is Lookup for a Journal server, which a user's account is backed up into (package backup).
+func (n *Node) LookupJournal(ctx context.Context, key ed25519.PublicKey, fingerprint string) (Record, error) {
+	return n.lookup(ctx, key, fingerprint, journalSalt, journalSealInfo)
+}
+
+func (n *Node) lookup(ctx context.Context, key ed25519.PublicKey, fingerprint string, salt []byte, info string) (Record, error) {
 	if len(key) != ed25519.PublicKeySize {
 		return Record{}, errors.New("no DHT key for the server")
 	}
@@ -152,5 +161,5 @@ func (n *Node) Lookup(ctx context.Context, key ed25519.PublicKey, fingerprint st
 	if err := bencode.Unmarshal(got.V, &sealed); err != nil {
 		return Record{}, fmt.Errorf("the DHT's record isn't one of ours: %w", err)
 	}
-	return Open(sealed, fingerprint)
+	return open(sealed, fingerprint, salt, info)
 }

@@ -25,6 +25,7 @@ import (
 	"github.com/99designs/gqlgen/graphql/playground"
 	"github.com/chencohensolutions/push-to-talk-server-go/apprelease"
 	"github.com/chencohensolutions/push-to-talk-server-go/auth"
+	"github.com/chencohensolutions/push-to-talk-server-go/backup"
 	"github.com/chencohensolutions/push-to-talk-server-go/blobs"
 	"github.com/chencohensolutions/push-to-talk-server-go/contacts"
 	"github.com/chencohensolutions/push-to-talk-server-go/enroll"
@@ -78,13 +79,16 @@ type server struct {
 	testBuilds *apprelease.TestBuilds
 	// Sends the enrollment links (config.json "gmail"); nil when the server sends no mail or can't.
 	mail mail.Sender
+	// Hands users' files to the Journals they connected (docs/backup.md).
+	backup *backup.Service
 	// liveRestart restarts the livekit-server this server runs (restartLiveKit); nil when it runs none.
 	liveRestart chan struct{}
 }
 
-// removedUser drops what a removed user left besides its devices: its pending invites, so a user added again by the
-// same name doesn't find them counted against it (2026-11-22: hen, re-added, couldn't invite).
+// removedUser drops what a removed user left besides its devices: the Journal it was backed up into (what is there
+// stays), and its pending invites, so a user added again by the same name doesn't find them counted against it (2026-11-22: hen, re-added, couldn't invite).
 func (s *server) removedUser(user string) {
+	s.backup.Forget(user)
 	if s.invites == nil {
 		return
 	}
@@ -150,6 +154,10 @@ func serve(ctx context.Context, config auth.AppConfig, stopped func()) {
 		mapPorts(running, config, d, unmapped)
 		go d.publisher.Run(running)
 	}
+	if config.DiscoveryOn() {
+		s.backup.Node = dhtNode
+	}
+	go s.backup.Run(running)
 	go s.relay.Run(running)
 	if s.appReleases != nil {
 		log.Printf("App releases: followed hourly at github.com/%s; phones are pushed app_update for a new one", config.AppReleases)
@@ -233,6 +241,10 @@ func openServer(config auth.AppConfig) (*server, error) {
 		return nil, fmt.Errorf("failed to open the blobs folder: %w", err)
 	}
 	s.relay.Blobs = blobStore
+	s.backup, err = backup.Open(config.JournalsFile, st, blobStore, s.relay.MayRead, time.Now)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open the users' Journals: %w", err)
+	}
 	s.relay.BlobTTL = time.Duration(config.BlobDays) * 24 * time.Hour
 	s.relay.MediaTTL = time.Duration(max(config.MediaDays, 0)) * 24 * time.Hour
 	blobStore.MaxFile = config.MaxBlobMB << 20
@@ -412,6 +424,7 @@ func (s *server) newGraphQLServer() *handler.Server {
 	srv := handler.New(generated.NewExecutableSchema(generated.Config{
 		Resolvers: &resolver.Resolver{Enrollment: s.enrollment, Users: s.users, Relay: s.relay, Invites: s.invites, Now: time.Now, LiveKeys: s.liveKeys, Recorder: s.recorder, TalkBuffers: s.talkBuffers,
 			AppReleases: s.appReleases,
+			Backups:     s.backup,
 			DeleteUser:  s.deleteUser,
 			IsAdmin:     s.config.IsAdmin,
 			Version:     version.String(),

@@ -23,6 +23,15 @@ import (
 // salt keeps ptt-server records apart from anything else stored under the same key (BEP 44 "salt").
 var salt = []byte("ptt-server/v1")
 
+// sealInfo names the key a record is sealed with (sealKey).
+const sealInfo = "ptt dht seal v1"
+
+// A Journal server publishes the same way, with a salt and a seal of its own (journal-server-go, package discovery):
+// what LookupJournal reads. They change only in both repos together.
+var journalSalt = []byte("journal-server/v1")
+
+const journalSealInfo = "journal dht seal v1"
+
 // maxValue is the most a BEP 44 value may take, bencoded.
 const maxValue = 1000
 
@@ -60,17 +69,17 @@ type Record struct {
 // the DHT see an opaque blob, not a home IP; only who knows the server (its phones) can open it. The
 // signature (by the DHT key) says who wrote it, and the TLS check on dialing says who answers.
 
-func sealKey(fingerprint string) ([]byte, error) {
+func sealKey(fingerprint, info string) ([]byte, error) {
 	raw, err := hex.DecodeString(fingerprint)
 	if err != nil || len(raw) != 32 {
 		return nil, fmt.Errorf("%q isn't a fingerprint", fingerprint)
 	}
-	return hkdf.Key(sha256.New, raw, nil, "ptt dht seal v1", chacha20poly1305.KeySize)
+	return hkdf.Key(sha256.New, raw, nil, info, chacha20poly1305.KeySize)
 }
 
 // seal is r, sealed for those who know fingerprint, with as many of its addresses as fit in a DHT value.
 func seal(r Record, fingerprint string) ([]byte, error) {
-	key, err := sealKey(fingerprint)
+	key, err := sealKey(fingerprint, sealInfo)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +110,11 @@ func Sealed(addresses []string, fingerprint string, at time.Time) ([]byte, error
 
 // Open reads a sealed record (from the DHT, or from a push).
 func Open(sealed []byte, fingerprint string) (Record, error) {
-	key, err := sealKey(fingerprint)
+	return open(sealed, fingerprint, salt, sealInfo)
+}
+
+func open(sealed []byte, fingerprint string, salt []byte, info string) (Record, error) {
+	key, err := sealKey(fingerprint, info)
 	if err != nil {
 		return Record{}, err
 	}

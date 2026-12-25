@@ -8,6 +8,7 @@ import (
 
 	"github.com/chencohensolutions/push-to-talk-server-go/apprelease"
 	"github.com/chencohensolutions/push-to-talk-server-go/auth"
+	"github.com/chencohensolutions/push-to-talk-server-go/backup"
 	"github.com/chencohensolutions/push-to-talk-server-go/enroll"
 	"github.com/chencohensolutions/push-to-talk-server-go/graph/model"
 	"github.com/chencohensolutions/push-to-talk-server-go/invite"
@@ -38,6 +39,8 @@ type Resolver struct {
 	TalkBuffers *recorder.TalkBuffers
 	// Follows the app's releases (appRelease); nil when config.json turns it off.
 	AppReleases *apprelease.Watcher
+	// Hands users' files to the Journals they connected (backup.graphql).
+	Backups *backup.Service
 	// Who may make enrollment links for other users (config.json "admins"; createEnrollmentLink, Me.admin).
 	IsAdmin func(user string) bool
 	// The server's build, shown by serverInfo.

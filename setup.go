@@ -27,8 +27,8 @@ const setupUsage = `usage:
       a new server with its own new CA (--import-ca uses ca.pem and ca-key.pem from another server instead), and
       its first user when --user is given (more with ptt-server user add)
   ptt-server setup --dir <folder> --move-from <old server folder> [options]
-      a server moved from another PC: copies its config.json, certificates, users.json, devices.json, pairs.json
-      and ptt.db (only reads them; stop the old server first)
+      a server moved from another PC: copies its config.json, certificates, users.json, devices.json, pairs.json,
+      journals.json and ptt.db (only reads them; stop the old server first)
 
 Run it again at any time: what is there is kept, and only what is missing is made.
 
@@ -187,7 +187,7 @@ func moveServer(from string) error {
 		return err
 	}
 	fmt.Printf("config.json: copied from %s\n", from)
-	optional := []string{old.UsersFile, old.DevicesFile, enroll.RevokedPath(old.DevicesFile), old.PairsFile,
+	optional := []string{old.UsersFile, old.DevicesFile, enroll.RevokedPath(old.DevicesFile), old.PairsFile, old.JournalsFile,
 		old.DatabaseFile, old.DatabaseFile + "-wal"}
 	files := append([]string{old.TLSCert, old.TLSKey, old.ClientCA, old.ClientCAKey}, optional...)
 	for _, name := range files {

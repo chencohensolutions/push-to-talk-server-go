@@ -50,6 +50,79 @@ type AppRelease struct {
 	PublishedAt time.Time `json:"publishedAt"`
 }
 
+type Backup struct {
+	// The Journal connected; null when none is.
+	Journal *BackupJournal `json:"journal,omitempty"`
+	// The user has it wait (pauseBackup).
+	Paused bool `json:"paused"`
+	// Files whose keys are here and that Journal doesn't have yet.
+	Waiting int `json:"waiting"`
+	Saved   int `json:"saved"`
+	// Files that were already gone from this server, and files that couldn't be opened or that Journal won't take.
+	Gone        int        `json:"gone"`
+	Failed      int        `json:"failed"`
+	LastSavedAt *time.Time `json:"lastSavedAt,omitempty"`
+	// Why files wait, when something is wrong; null while all is well.
+	Problem *BackupProblem `json:"problem,omitempty"`
+}
+
+type BackupFileInput struct {
+	// Its blob on this server (/blob/<id>), which the caller can read.
+	Blob string     `json:"blob"`
+	Part BackupPart `json:"part"`
+	// The key of this one file, 32 bytes, base64: never the key of its message or of a chat.
+	Key string `json:"key"`
+	// The name it is kept by, for what its bytes are: 20261103_120000.jxl for the JPEG XL preview of a JPEG.
+	FileName   string     `json:"fileName"`
+	MimeType   string     `json:"mimeType"`
+	Kind       BackupKind `json:"kind"`
+	TakenAt    *time.Time `json:"takenAt,omitempty"`
+	Width      *int       `json:"width,omitempty"`
+	Height     *int       `json:"height,omitempty"`
+	DurationMs *int       `json:"durationMs,omitempty"`
+	// For a preview that shows the whole of its original: the original, which takes its place when it comes.
+	PreviewOf *BackupOriginalInput `json:"previewOf,omitempty"`
+	Message   *BackupMessageInput  `json:"message"`
+}
+
+type BackupFileState struct {
+	// The file in its message: the message's id, a slash and the blob's id.
+	ID    string      `json:"id"`
+	State BackupState `json:"state"`
+}
+
+type BackupJournal struct {
+	// The user's name in Journal.
+	Owner string `json:"owner"`
+	// The Journal server's id, as Journal shows it.
+	ServerID    string    `json:"serverId"`
+	ConnectedAt time.Time `json:"connectedAt"`
+}
+
+// The message a file was in, as the phone shows it.
+type BackupMessageInput struct {
+	ID string `json:"id"`
+	// The file's place among the message's files, from 0.
+	Item int `json:"item"`
+	// The chat: a contact's user, or a group's id; and its name on the phone.
+	Chat     string `json:"chat"`
+	ChatName string `json:"chatName"`
+	// Who sent it, and their name on the phone; mine: the caller did.
+	From     string    `json:"from"`
+	FromName string    `json:"fromName"`
+	Mine     bool      `json:"mine"`
+	SentAt   time.Time `json:"sentAt"`
+	// Its words, or the file's own.
+	Caption *string `json:"caption,omitempty"`
+}
+
+type BackupOriginalInput struct {
+	// Lowercase hex.
+	Sha256   string `json:"sha256"`
+	Size     int    `json:"size"`
+	FileName string `json:"fileName"`
+}
+
 type CallRecording struct {
 	Call string `json:"call"`
 	// The server is keeping the call now.
@@ -475,6 +548,247 @@ type UploadPrekeysInput struct {
 	OneTimePrekeys []*PrekeyInput `json:"oneTimePrekeys,omitempty"`
 	// One-time Kyber prekeys to add, signed.
 	OneTimeKyberPrekeys []*SignedPrekeyInput `json:"oneTimeKyberPrekeys,omitempty"`
+}
+
+type BackupKind string
+
+const (
+	BackupKindPhoto BackupKind = "PHOTO"
+	BackupKindVideo BackupKind = "VIDEO"
+	BackupKindAudio BackupKind = "AUDIO"
+)
+
+var AllBackupKind = []BackupKind{
+	BackupKindPhoto,
+	BackupKindVideo,
+	BackupKindAudio,
+}
+
+func (e BackupKind) IsValid() bool {
+	switch e {
+	case BackupKindPhoto, BackupKindVideo, BackupKindAudio:
+		return true
+	}
+	return false
+}
+
+func (e BackupKind) String() string {
+	return string(e)
+}
+
+func (e *BackupKind) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = BackupKind(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid BackupKind", str)
+	}
+	return nil
+}
+
+func (e BackupKind) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+func (e *BackupKind) UnmarshalJSON(b []byte) error {
+	s, err := strconv.Unquote(string(b))
+	if err != nil {
+		return err
+	}
+	return e.UnmarshalGQL(s)
+}
+
+func (e BackupKind) MarshalJSON() ([]byte, error) {
+	var buf bytes.Buffer
+	e.MarshalGQL(&buf)
+	return buf.Bytes(), nil
+}
+
+// How a file was sealed by the phone that sent it.
+type BackupPart string
+
+const (
+	// A shared picture's or video's file: a preview, a video's clip or an original. Its key is the part's own.
+	BackupPartMedia BackupPart = "MEDIA"
+	// A voice message; Journal gets it as an Ogg Opus file.
+	BackupPartVoice BackupPart = "VOICE"
+)
+
+var AllBackupPart = []BackupPart{
+	BackupPartMedia,
+	BackupPartVoice,
+}
+
+func (e BackupPart) IsValid() bool {
+	switch e {
+	case BackupPartMedia, BackupPartVoice:
+		return true
+	}
+	return false
+}
+
+func (e BackupPart) String() string {
+	return string(e)
+}
+
+func (e *BackupPart) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = BackupPart(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid BackupPart", str)
+	}
+	return nil
+}
+
+func (e BackupPart) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+func (e *BackupPart) UnmarshalJSON(b []byte) error {
+	s, err := strconv.Unquote(string(b))
+	if err != nil {
+		return err
+	}
+	return e.UnmarshalGQL(s)
+}
+
+func (e BackupPart) MarshalJSON() ([]byte, error) {
+	var buf bytes.Buffer
+	e.MarshalGQL(&buf)
+	return buf.Bytes(), nil
+}
+
+type BackupProblem string
+
+const (
+	// The Journal server doesn't answer; this server tries again by itself.
+	BackupProblemUnreachable BackupProblem = "UNREACHABLE"
+	// Talk was disconnected in Journal: connect it again.
+	BackupProblemDisconnected BackupProblem = "DISCONNECTED"
+	// The Journal server's disk is full.
+	BackupProblemNoSpace BackupProblem = "NO_SPACE"
+	// The Journal server answers with errors; this server tries again by itself.
+	BackupProblemJournalError BackupProblem = "JOURNAL_ERROR"
+)
+
+var AllBackupProblem = []BackupProblem{
+	BackupProblemUnreachable,
+	BackupProblemDisconnected,
+	BackupProblemNoSpace,
+	BackupProblemJournalError,
+}
+
+func (e BackupProblem) IsValid() bool {
+	switch e {
+	case BackupProblemUnreachable, BackupProblemDisconnected, BackupProblemNoSpace, BackupProblemJournalError:
+		return true
+	}
+	return false
+}
+
+func (e BackupProblem) String() string {
+	return string(e)
+}
+
+func (e *BackupProblem) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = BackupProblem(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid BackupProblem", str)
+	}
+	return nil
+}
+
+func (e BackupProblem) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+func (e *BackupProblem) UnmarshalJSON(b []byte) error {
+	s, err := strconv.Unquote(string(b))
+	if err != nil {
+		return err
+	}
+	return e.UnmarshalGQL(s)
+}
+
+func (e BackupProblem) MarshalJSON() ([]byte, error) {
+	var buf bytes.Buffer
+	e.MarshalGQL(&buf)
+	return buf.Bytes(), nil
+}
+
+type BackupState string
+
+const (
+	// Its key is here; it goes to Journal when it can.
+	BackupStateWaiting BackupState = "WAITING"
+	// Journal has it.
+	BackupStateSaved BackupState = "SAVED"
+	// This server doesn't have the file (any more), or the caller may not read it. The phone may upload it again and ask again.
+	BackupStateGone BackupState = "GONE"
+	// The key doesn't open it, or Journal won't take it. Asking again tries again.
+	BackupStateFailed BackupState = "FAILED"
+)
+
+var AllBackupState = []BackupState{
+	BackupStateWaiting,
+	BackupStateSaved,
+	BackupStateGone,
+	BackupStateFailed,
+}
+
+func (e BackupState) IsValid() bool {
+	switch e {
+	case BackupStateWaiting, BackupStateSaved, BackupStateGone, BackupStateFailed:
+		return true
+	}
+	return false
+}
+
+func (e BackupState) String() string {
+	return string(e)
+}
+
+func (e *BackupState) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = BackupState(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid BackupState", str)
+	}
+	return nil
+}
+
+func (e BackupState) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+func (e *BackupState) UnmarshalJSON(b []byte) error {
+	s, err := strconv.Unquote(string(b))
+	if err != nil {
+		return err
+	}
+	return e.UnmarshalGQL(s)
+}
+
+func (e BackupState) MarshalJSON() ([]byte, error) {
+	var buf bytes.Buffer
+	e.MarshalGQL(&buf)
+	return buf.Bytes(), nil
 }
 
 type EnrollmentRejectedReason string

@@ -48,6 +48,28 @@ type ComplexityRoot struct {
 		Version     func(childComplexity int) int
 	}
 
+	Backup struct {
+		Failed      func(childComplexity int) int
+		Gone        func(childComplexity int) int
+		Journal     func(childComplexity int) int
+		LastSavedAt func(childComplexity int) int
+		Paused      func(childComplexity int) int
+		Problem     func(childComplexity int) int
+		Saved       func(childComplexity int) int
+		Waiting     func(childComplexity int) int
+	}
+
+	BackupFileState struct {
+		ID    func(childComplexity int) int
+		State func(childComplexity int) int
+	}
+
+	BackupJournal struct {
+		ConnectedAt func(childComplexity int) int
+		Owner       func(childComplexity int) int
+		ServerID    func(childComplexity int) int
+	}
+
 	CallRecording struct {
 		By        func(childComplexity int) int
 		Call      func(childComplexity int) int
@@ -170,11 +192,13 @@ type ComplexityRoot struct {
 	Mutation struct {
 		AcceptGroupInvite    func(childComplexity int, group string) int
 		AcceptInvite         func(childComplexity int, code string) int
+		BackUpFiles          func(childComplexity int, files []*model.BackupFileInput) int
 		Block                func(childComplexity int, user string) int
 		CallToken            func(childComplexity int, call string, peer *string, group *string) int
 		CancelInvite         func(childComplexity int, id string) int
 		CompleteSignIn       func(childComplexity int, input model.SignInInput) int
 		ConfirmPair          func(childComplexity int, user string) int
+		ConnectJournal       func(childComplexity int, link string) int
 		CreateEnrollmentLink func(childComplexity int, user string) int
 		CreateGroup          func(childComplexity int) int
 		CreateInvite         func(childComplexity int, email *string, name *string, hours *int) int
@@ -182,12 +206,14 @@ type ComplexityRoot struct {
 		DeleteAccount        func(childComplexity int) int
 		DeleteGroup          func(childComplexity int, group string) int
 		DeleteTalkBuffer     func(childComplexity int, id string) int
+		DisconnectJournal    func(childComplexity int) int
 		EnrollDevice         func(childComplexity int, input model.EnrollDeviceInput) int
 		EnrollWithInvite     func(childComplexity int, input model.InviteEnrollInput) int
 		InviteToGroup        func(childComplexity int, group string, user string) int
 		LeaveGroup           func(childComplexity int, group string) int
 		LogCallEvent         func(childComplexity int, call string, peer *string, group *string, event string) int
 		PairingToken         func(childComplexity int) int
+		PauseBackup          func(childComplexity int, paused bool) int
 		RecordCall           func(childComplexity int, call string, peer *string, group *string) int
 		RegisterPush         func(childComplexity int, token *string, notificationsEnabled bool, testBuild *bool) int
 		RemoveFromGroup      func(childComplexity int, group string, user string) int
@@ -256,6 +282,8 @@ type ComplexityRoot struct {
 
 	Query struct {
 		AppRelease        func(childComplexity int) int
+		Backup            func(childComplexity int) int
+		BackupStates      func(childComplexity int, ids []string) int
 		Blocked           func(childComplexity int) int
 		CallRecording     func(childComplexity int, call string, peer *string, group *string) int
 		Contacts          func(childComplexity int) int
@@ -342,6 +370,10 @@ type MutationResolver interface {
 	CreateEnrollmentLink(ctx context.Context, user string) (*model.LinkCode, error)
 	RenewCertificate(ctx context.Context, csr string, keyProtection model.KeyProtection) (model.EnrollDeviceResult, error)
 	DeleteAccount(ctx context.Context) (bool, error)
+	ConnectJournal(ctx context.Context, link string) (*model.Backup, error)
+	DisconnectJournal(ctx context.Context) (*model.Backup, error)
+	PauseBackup(ctx context.Context, paused bool) (*model.Backup, error)
+	BackUpFiles(ctx context.Context, files []*model.BackupFileInput) ([]*model.BackupFileState, error)
 	CreateGroup(ctx context.Context) (*model.Group, error)
 	InviteToGroup(ctx context.Context, group string, user string) (*model.Group, error)
 	AcceptGroupInvite(ctx context.Context, group string) (*model.Group, error)
@@ -380,6 +412,8 @@ type QueryResolver interface {
 	ServerInfo(ctx context.Context) (*model.ServerInfo, error)
 	Me(ctx context.Context) (*model.Me, error)
 	AppRelease(ctx context.Context) (*model.AppRelease, error)
+	Backup(ctx context.Context) (*model.Backup, error)
+	BackupStates(ctx context.Context, ids []string) ([]*model.BackupFileState, error)
 	Groups(ctx context.Context) ([]*model.Group, error)
 	Invites(ctx context.Context) ([]*model.Invite, error)
 	InvitePreview(ctx context.Context, code string) (model.InvitePreviewResult, error)
@@ -450,6 +484,87 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.AppRelease.Version(childComplexity), true
+
+	case "Backup.failed":
+		if e.ComplexityRoot.Backup.Failed == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Backup.Failed(childComplexity), true
+	case "Backup.gone":
+		if e.ComplexityRoot.Backup.Gone == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Backup.Gone(childComplexity), true
+	case "Backup.journal":
+		if e.ComplexityRoot.Backup.Journal == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Backup.Journal(childComplexity), true
+	case "Backup.lastSavedAt":
+		if e.ComplexityRoot.Backup.LastSavedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Backup.LastSavedAt(childComplexity), true
+	case "Backup.paused":
+		if e.ComplexityRoot.Backup.Paused == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Backup.Paused(childComplexity), true
+	case "Backup.problem":
+		if e.ComplexityRoot.Backup.Problem == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Backup.Problem(childComplexity), true
+	case "Backup.saved":
+		if e.ComplexityRoot.Backup.Saved == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Backup.Saved(childComplexity), true
+	case "Backup.waiting":
+		if e.ComplexityRoot.Backup.Waiting == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Backup.Waiting(childComplexity), true
+
+	case "BackupFileState.id":
+		if e.ComplexityRoot.BackupFileState.ID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.BackupFileState.ID(childComplexity), true
+	case "BackupFileState.state":
+		if e.ComplexityRoot.BackupFileState.State == nil {
+			break
+		}
+
+		return e.ComplexityRoot.BackupFileState.State(childComplexity), true
+
+	case "BackupJournal.connectedAt":
+		if e.ComplexityRoot.BackupJournal.ConnectedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.BackupJournal.ConnectedAt(childComplexity), true
+	case "BackupJournal.owner":
+		if e.ComplexityRoot.BackupJournal.Owner == nil {
+			break
+		}
+
+		return e.ComplexityRoot.BackupJournal.Owner(childComplexity), true
+	case "BackupJournal.serverId":
+		if e.ComplexityRoot.BackupJournal.ServerID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.BackupJournal.ServerID(childComplexity), true
 
 	case "CallRecording.by":
 		if e.ComplexityRoot.CallRecording.By == nil {
@@ -898,6 +1013,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.AcceptInvite(childComplexity, args["code"].(string)), true
+	case "Mutation.backUpFiles":
+		if e.ComplexityRoot.Mutation.BackUpFiles == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_backUpFiles_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.BackUpFiles(childComplexity, args["files"].([]*model.BackupFileInput)), true
 	case "Mutation.block":
 		if e.ComplexityRoot.Mutation.Block == nil {
 			break
@@ -953,6 +1079,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.ConfirmPair(childComplexity, args["user"].(string)), true
+	case "Mutation.connectJournal":
+		if e.ComplexityRoot.Mutation.ConnectJournal == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_connectJournal_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.ConnectJournal(childComplexity, args["link"].(string)), true
 	case "Mutation.createEnrollmentLink":
 		if e.ComplexityRoot.Mutation.CreateEnrollmentLink == nil {
 			break
@@ -1015,6 +1152,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.DeleteTalkBuffer(childComplexity, args["id"].(string)), true
+	case "Mutation.disconnectJournal":
+		if e.ComplexityRoot.Mutation.DisconnectJournal == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Mutation.DisconnectJournal(childComplexity), true
 	case "Mutation.enrollDevice":
 		if e.ComplexityRoot.Mutation.EnrollDevice == nil {
 			break
@@ -1076,6 +1219,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.PairingToken(childComplexity), true
+	case "Mutation.pauseBackup":
+		if e.ComplexityRoot.Mutation.PauseBackup == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_pauseBackup_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.PauseBackup(childComplexity, args["paused"].(bool)), true
 	case "Mutation.recordCall":
 		if e.ComplexityRoot.Mutation.RecordCall == nil {
 			break
@@ -1433,6 +1587,23 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.AppRelease(childComplexity), true
+	case "Query.backup":
+		if e.ComplexityRoot.Query.Backup == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Query.Backup(childComplexity), true
+	case "Query.backupStates":
+		if e.ComplexityRoot.Query.BackupStates == nil {
+			break
+		}
+
+		args, err := ec.field_Query_backupStates_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.BackupStates(childComplexity, args["ids"].([]string)), true
 	case "Query.blocked":
 		if e.ComplexityRoot.Query.Blocked == nil {
 			break
@@ -1816,6 +1987,9 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 	opCtx := graphql.GetOperationContext(ctx)
 	ec := newExecutionContext(opCtx, e, make(chan graphql.DeferredResult))
 	inputUnmarshalMap := graphql.BuildUnmarshalerMap(
+		ec.unmarshalInputBackupFileInput,
+		ec.unmarshalInputBackupMessageInput,
+		ec.unmarshalInputBackupOriginalInput,
 		ec.unmarshalInputEnrollDeviceInput,
 		ec.unmarshalInputInviteEnrollInput,
 		ec.unmarshalInputPrekeyInput,
@@ -1926,6 +2100,147 @@ type AppRelease {
   "The release's notes, Markdown; null when it has none."
   notes: String
   publishedAt: Time!
+}
+`, BuiltIn: false},
+	{Name: "../schema/backup.graphql", Input: `# --- Backup into Journal ---------------------------------------------------------------------------------------------
+# See docs/backup.md. A user may connect their own Journal server, on this computer or another: this server then hands it
+# the pictures, videos and voice messages of the user's chats, opened, to be kept forever. The user's phones send the key
+# of each file for that, which is forgotten once Journal has the file. Without a connected Journal no key ever comes here.
+#
+# Errors a device acts on carry a code in extensions.code: NOT_ENROLLED, INVALID_LINK, INVALID_CODE, RATE_LIMITED,
+# JOURNAL_UNREACHABLE, NO_JOURNAL, INVALID_FILE, BACKUP_FULL.
+
+extend type Query {
+  "How the caller's backup is: which Journal, and how many files wait or are saved."
+  backup: Backup!
+  "How far files are that the caller's phones asked for, by BackupFileState.id; one never asked for is left out."
+  backupStates(ids: [ID!]!): [BackupFileState!]!
+}
+
+extend type Mutation {
+  """
+  Connects the caller's account to the Journal that made link (ptt://journal?…, from the Journal app), in place of the
+  one connected. The connection is the account's, not the phone's: the user's other phones, and the next one, have it too.
+  """
+  connectJournal(link: String!): Backup!
+  "Ends it: this server's pass is given back and the keys of what still waits are forgotten. What Journal has stays there."
+  disconnectJournal: Backup!
+  "Has the caller's files wait (true), or go again (false)."
+  pauseBackup(paused: Boolean!): Backup!
+  """
+  Files to back up, at most 100, each with its key. The states are answered in the same order. Asking again is safe and
+  sends nothing twice: a phone keeps a file on its list until it is SAVED.
+  """
+  backUpFiles(files: [BackupFileInput!]!): [BackupFileState!]!
+}
+
+type Backup {
+  "The Journal connected; null when none is."
+  journal: BackupJournal
+  "The user has it wait (pauseBackup)."
+  paused: Boolean!
+  "Files whose keys are here and that Journal doesn't have yet."
+  waiting: Int!
+  saved: Int!
+  "Files that were already gone from this server, and files that couldn't be opened or that Journal won't take."
+  gone: Int!
+  failed: Int!
+  lastSavedAt: Time
+  "Why files wait, when something is wrong; null while all is well."
+  problem: BackupProblem
+}
+
+type BackupJournal {
+  "The user's name in Journal."
+  owner: String!
+  "The Journal server's id, as Journal shows it."
+  serverId: String!
+  connectedAt: Time!
+}
+
+enum BackupProblem {
+  "The Journal server doesn't answer; this server tries again by itself."
+  UNREACHABLE
+  "Talk was disconnected in Journal: connect it again."
+  DISCONNECTED
+  "The Journal server's disk is full."
+  NO_SPACE
+  "The Journal server answers with errors; this server tries again by itself."
+  JOURNAL_ERROR
+}
+
+type BackupFileState {
+  "The file in its message: the message's id, a slash and the blob's id."
+  id: ID!
+  state: BackupState!
+}
+
+enum BackupState {
+  "Its key is here; it goes to Journal when it can."
+  WAITING
+  "Journal has it."
+  SAVED
+  "This server doesn't have the file (any more), or the caller may not read it. The phone may upload it again and ask again."
+  GONE
+  "The key doesn't open it, or Journal won't take it. Asking again tries again."
+  FAILED
+}
+
+"How a file was sealed by the phone that sent it."
+enum BackupPart {
+  "A shared picture's or video's file: a preview, a video's clip or an original. Its key is the part's own."
+  MEDIA
+  "A voice message; Journal gets it as an Ogg Opus file."
+  VOICE
+}
+
+enum BackupKind {
+  PHOTO
+  VIDEO
+  AUDIO
+}
+
+input BackupFileInput {
+  "Its blob on this server (/blob/<id>), which the caller can read."
+  blob: ID!
+  part: BackupPart!
+  "The key of this one file, 32 bytes, base64: never the key of its message or of a chat."
+  key: String!
+  "The name it is kept by, for what its bytes are: 20261103_120000.jxl for the JPEG XL preview of a JPEG."
+  fileName: String!
+  mimeType: String!
+  kind: BackupKind!
+  takenAt: Time
+  width: Int
+  height: Int
+  durationMs: Int
+  "For a preview that shows the whole of its original: the original, which takes its place when it comes."
+  previewOf: BackupOriginalInput
+  message: BackupMessageInput!
+}
+
+input BackupOriginalInput {
+  "Lowercase hex."
+  sha256: String!
+  size: Int!
+  fileName: String!
+}
+
+"The message a file was in, as the phone shows it."
+input BackupMessageInput {
+  id: ID!
+  "The file's place among the message's files, from 0."
+  item: Int!
+  "The chat: a contact's user, or a group's id; and its name on the phone."
+  chat: ID!
+  chatName: String!
+  "Who sent it, and their name on the phone; mine: the caller did."
+  from: ID!
+  fromName: String!
+  mine: Boolean!
+  sentAt: Time!
+  "Its words, or the file's own."
+  caption: String
 }
 `, BuiltIn: false},
 	{Name: "../schema/discovery.graphql", Input: `# Finding the server when its address changes (docs/discovery.md).
@@ -2836,6 +3151,50 @@ func (ec *executionContext) childFields_AppRelease(ctx context.Context, field gr
 	return nil, fmt.Errorf("no field named %q was found under type AppRelease", field.Name)
 }
 
+func (ec *executionContext) childFields_Backup(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "journal":
+		return ec.fieldContext_Backup_journal(ctx, field)
+	case "paused":
+		return ec.fieldContext_Backup_paused(ctx, field)
+	case "waiting":
+		return ec.fieldContext_Backup_waiting(ctx, field)
+	case "saved":
+		return ec.fieldContext_Backup_saved(ctx, field)
+	case "gone":
+		return ec.fieldContext_Backup_gone(ctx, field)
+	case "failed":
+		return ec.fieldContext_Backup_failed(ctx, field)
+	case "lastSavedAt":
+		return ec.fieldContext_Backup_lastSavedAt(ctx, field)
+	case "problem":
+		return ec.fieldContext_Backup_problem(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type Backup", field.Name)
+}
+
+func (ec *executionContext) childFields_BackupFileState(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "id":
+		return ec.fieldContext_BackupFileState_id(ctx, field)
+	case "state":
+		return ec.fieldContext_BackupFileState_state(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type BackupFileState", field.Name)
+}
+
+func (ec *executionContext) childFields_BackupJournal(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "owner":
+		return ec.fieldContext_BackupJournal_owner(ctx, field)
+	case "serverId":
+		return ec.fieldContext_BackupJournal_serverId(ctx, field)
+	case "connectedAt":
+		return ec.fieldContext_BackupJournal_connectedAt(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type BackupJournal", field.Name)
+}
+
 func (ec *executionContext) childFields_CallRecording(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 	switch field.Name {
 	case "call":
@@ -3368,6 +3727,20 @@ func (ec *executionContext) field_Mutation_acceptInvite_args(ctx context.Context
 	return args, nil
 }
 
+func (ec *executionContext) field_Mutation_backUpFiles_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "files",
+		func(ctx context.Context, v any) ([]*model.BackupFileInput, error) {
+			return ec.unmarshalNBackupFileInput2ᚕᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupFileInputᚄ(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["files"] = arg0
+	return args, nil
+}
+
 func (ec *executionContext) field_Mutation_block_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -3451,6 +3824,20 @@ func (ec *executionContext) field_Mutation_confirmPair_args(ctx context.Context,
 		return nil, err
 	}
 	args["user"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_connectJournal_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "link",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNString2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["link"] = arg0
 	return args, nil
 }
 
@@ -3625,6 +4012,20 @@ func (ec *executionContext) field_Mutation_logCallEvent_args(ctx context.Context
 		return nil, err
 	}
 	args["event"] = arg3
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_pauseBackup_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "paused",
+		func(ctx context.Context, v any) (bool, error) {
+			return ec.unmarshalNBoolean2bool(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["paused"] = arg0
 	return args, nil
 }
 
@@ -3968,6 +4369,20 @@ func (ec *executionContext) field_Query___type_args(ctx context.Context, rawArgs
 	return args, nil
 }
 
+func (ec *executionContext) field_Query_backupStates_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "ids",
+		func(ctx context.Context, v any) ([]string, error) {
+			return ec.unmarshalNID2ᚕstringᚄ(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["ids"] = arg0
+	return args, nil
+}
+
 func (ec *executionContext) field_Query_callRecording_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -4299,6 +4714,314 @@ func (ec *executionContext) _AppRelease_publishedAt(ctx context.Context, field g
 }
 func (ec *executionContext) fieldContext_AppRelease_publishedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("AppRelease", field, false, false, errors.New("field of type Time does not have child fields"))
+}
+
+func (ec *executionContext) _Backup_journal(ctx context.Context, field graphql.CollectedField, obj *model.Backup) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Backup_journal(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Journal, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *model.BackupJournal) graphql.Marshaler {
+			return ec.marshalOBackupJournal2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupJournal(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_Backup_journal(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Backup",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_BackupJournal(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Backup_paused(ctx context.Context, field graphql.CollectedField, obj *model.Backup) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Backup_paused(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Paused, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Backup_paused(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("Backup", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _Backup_waiting(ctx context.Context, field graphql.CollectedField, obj *model.Backup) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Backup_waiting(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Waiting, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Backup_waiting(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("Backup", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _Backup_saved(ctx context.Context, field graphql.CollectedField, obj *model.Backup) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Backup_saved(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Saved, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Backup_saved(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("Backup", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _Backup_gone(ctx context.Context, field graphql.CollectedField, obj *model.Backup) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Backup_gone(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Gone, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Backup_gone(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("Backup", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _Backup_failed(ctx context.Context, field graphql.CollectedField, obj *model.Backup) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Backup_failed(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Failed, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Backup_failed(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("Backup", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _Backup_lastSavedAt(ctx context.Context, field graphql.CollectedField, obj *model.Backup) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Backup_lastSavedAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.LastSavedAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *time.Time) graphql.Marshaler {
+			return ec.marshalOTime2ᚖtimeᚐTime(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_Backup_lastSavedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("Backup", field, false, false, errors.New("field of type Time does not have child fields"))
+}
+
+func (ec *executionContext) _Backup_problem(ctx context.Context, field graphql.CollectedField, obj *model.Backup) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Backup_problem(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Problem, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *model.BackupProblem) graphql.Marshaler {
+			return ec.marshalOBackupProblem2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupProblem(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_Backup_problem(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("Backup", field, false, false, errors.New("field of type BackupProblem does not have child fields"))
+}
+
+func (ec *executionContext) _BackupFileState_id(ctx context.Context, field graphql.CollectedField, obj *model.BackupFileState) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_BackupFileState_id(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ID, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNID2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_BackupFileState_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("BackupFileState", field, false, false, errors.New("field of type ID does not have child fields"))
+}
+
+func (ec *executionContext) _BackupFileState_state(ctx context.Context, field graphql.CollectedField, obj *model.BackupFileState) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_BackupFileState_state(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.State, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v model.BackupState) graphql.Marshaler {
+			return ec.marshalNBackupState2githubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupState(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_BackupFileState_state(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("BackupFileState", field, false, false, errors.New("field of type BackupState does not have child fields"))
+}
+
+func (ec *executionContext) _BackupJournal_owner(ctx context.Context, field graphql.CollectedField, obj *model.BackupJournal) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_BackupJournal_owner(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Owner, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_BackupJournal_owner(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("BackupJournal", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _BackupJournal_serverId(ctx context.Context, field graphql.CollectedField, obj *model.BackupJournal) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_BackupJournal_serverId(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ServerID, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_BackupJournal_serverId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("BackupJournal", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _BackupJournal_connectedAt(ctx context.Context, field graphql.CollectedField, obj *model.BackupJournal) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_BackupJournal_connectedAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ConnectedAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v time.Time) graphql.Marshaler {
+			return ec.marshalNTime2timeᚐTime(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_BackupJournal_connectedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("BackupJournal", field, false, false, errors.New("field of type Time does not have child fields"))
 }
 
 func (ec *executionContext) _CallRecording_call(ctx context.Context, field graphql.CollectedField, obj *model.CallRecording) (ret graphql.Marshaler) {
@@ -6117,6 +6840,170 @@ func (ec *executionContext) _Mutation_deleteAccount(ctx context.Context, field g
 }
 func (ec *executionContext) fieldContext_Mutation_deleteAccount(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("Mutation", field, true, true, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _Mutation_connectJournal(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_connectJournal(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().ConnectJournal(ctx, fc.Args["link"].(string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *model.Backup) graphql.Marshaler {
+			return ec.marshalNBackup2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackup(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_connectJournal(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_Backup(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_connectJournal_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_disconnectJournal(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_disconnectJournal(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Mutation().DisconnectJournal(ctx)
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *model.Backup) graphql.Marshaler {
+			return ec.marshalNBackup2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackup(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_disconnectJournal(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_Backup(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_pauseBackup(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_pauseBackup(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().PauseBackup(ctx, fc.Args["paused"].(bool))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *model.Backup) graphql.Marshaler {
+			return ec.marshalNBackup2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackup(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_pauseBackup(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_Backup(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_pauseBackup_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_backUpFiles(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_backUpFiles(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().BackUpFiles(ctx, fc.Args["files"].([]*model.BackupFileInput))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*model.BackupFileState) graphql.Marshaler {
+			return ec.marshalNBackupFileState2ᚕᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupFileStateᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_backUpFiles(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_BackupFileState(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_backUpFiles_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
 }
 
 func (ec *executionContext) _Mutation_createGroup(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
@@ -8325,6 +9212,82 @@ func (ec *executionContext) fieldContext_Query_appRelease(_ context.Context, fie
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return ec.childFields_AppRelease(ctx, field)
 		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_backup(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_backup(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Query().Backup(ctx)
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *model.Backup) graphql.Marshaler {
+			return ec.marshalNBackup2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackup(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_backup(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_Backup(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_backupStates(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_backupStates(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().BackupStates(ctx, fc.Args["ids"].([]string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*model.BackupFileState) graphql.Marshaler {
+			return ec.marshalNBackupFileState2ᚕᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupFileStateᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_backupStates(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_BackupFileState(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_backupStates_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
 	}
 	return fc, nil
 }
@@ -10864,6 +11827,243 @@ func (ec *executionContext) fieldContext___Type_isOneOf(_ context.Context, field
 
 // region    **************************** input.gotpl *****************************
 
+func (ec *executionContext) unmarshalInputBackupFileInput(ctx context.Context, obj any) (model.BackupFileInput, error) {
+	var it model.BackupFileInput
+	if obj == nil {
+		return it, nil
+	}
+
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"blob", "part", "key", "fileName", "mimeType", "kind", "takenAt", "width", "height", "durationMs", "previewOf", "message"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "blob":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("blob"))
+			data, err := ec.unmarshalNID2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Blob = data
+		case "part":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("part"))
+			data, err := ec.unmarshalNBackupPart2githubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupPart(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Part = data
+		case "key":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("key"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Key = data
+		case "fileName":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("fileName"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.FileName = data
+		case "mimeType":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("mimeType"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.MimeType = data
+		case "kind":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("kind"))
+			data, err := ec.unmarshalNBackupKind2githubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupKind(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Kind = data
+		case "takenAt":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("takenAt"))
+			data, err := ec.unmarshalOTime2ᚖtimeᚐTime(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.TakenAt = data
+		case "width":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("width"))
+			data, err := ec.unmarshalOInt2ᚖint(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Width = data
+		case "height":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("height"))
+			data, err := ec.unmarshalOInt2ᚖint(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Height = data
+		case "durationMs":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("durationMs"))
+			data, err := ec.unmarshalOInt2ᚖint(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.DurationMs = data
+		case "previewOf":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("previewOf"))
+			data, err := ec.unmarshalOBackupOriginalInput2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupOriginalInput(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.PreviewOf = data
+		case "message":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("message"))
+			data, err := ec.unmarshalNBackupMessageInput2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupMessageInput(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Message = data
+		}
+	}
+	return it, nil
+}
+
+func (ec *executionContext) unmarshalInputBackupMessageInput(ctx context.Context, obj any) (model.BackupMessageInput, error) {
+	var it model.BackupMessageInput
+	if obj == nil {
+		return it, nil
+	}
+
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"id", "item", "chat", "chatName", "from", "fromName", "mine", "sentAt", "caption"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "id":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("id"))
+			data, err := ec.unmarshalNID2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ID = data
+		case "item":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("item"))
+			data, err := ec.unmarshalNInt2int(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Item = data
+		case "chat":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("chat"))
+			data, err := ec.unmarshalNID2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Chat = data
+		case "chatName":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("chatName"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ChatName = data
+		case "from":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("from"))
+			data, err := ec.unmarshalNID2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.From = data
+		case "fromName":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("fromName"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.FromName = data
+		case "mine":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("mine"))
+			data, err := ec.unmarshalNBoolean2bool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Mine = data
+		case "sentAt":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("sentAt"))
+			data, err := ec.unmarshalNTime2timeᚐTime(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.SentAt = data
+		case "caption":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("caption"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Caption = data
+		}
+	}
+	return it, nil
+}
+
+func (ec *executionContext) unmarshalInputBackupOriginalInput(ctx context.Context, obj any) (model.BackupOriginalInput, error) {
+	var it model.BackupOriginalInput
+	if obj == nil {
+		return it, nil
+	}
+
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"sha256", "size", "fileName"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "sha256":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("sha256"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Sha256 = data
+		case "size":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("size"))
+			data, err := ec.unmarshalNInt2int(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Size = data
+		case "fileName":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("fileName"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.FileName = data
+		}
+	}
+	return it, nil
+}
+
 func (ec *executionContext) unmarshalInputEnrollDeviceInput(ctx context.Context, obj any) (model.EnrollDeviceInput, error) {
 	var it model.EnrollDeviceInput
 	if obj == nil {
@@ -11452,6 +12652,164 @@ func (ec *executionContext) _AppRelease(ctx context.Context, sel ast.SelectionSe
 			out.Values[i] = ec._AppRelease_notes(ctx, field, obj)
 		case "publishedAt":
 			out.Values[i] = ec._AppRelease_publishedAt(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var backupImplementors = []string{"Backup"}
+
+func (ec *executionContext) _Backup(ctx context.Context, sel ast.SelectionSet, obj *model.Backup) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, backupImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("Backup")
+		case "journal":
+			out.Values[i] = ec._Backup_journal(ctx, field, obj)
+		case "paused":
+			out.Values[i] = ec._Backup_paused(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "waiting":
+			out.Values[i] = ec._Backup_waiting(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "saved":
+			out.Values[i] = ec._Backup_saved(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "gone":
+			out.Values[i] = ec._Backup_gone(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "failed":
+			out.Values[i] = ec._Backup_failed(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "lastSavedAt":
+			out.Values[i] = ec._Backup_lastSavedAt(ctx, field, obj)
+		case "problem":
+			out.Values[i] = ec._Backup_problem(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var backupFileStateImplementors = []string{"BackupFileState"}
+
+func (ec *executionContext) _BackupFileState(ctx context.Context, sel ast.SelectionSet, obj *model.BackupFileState) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, backupFileStateImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("BackupFileState")
+		case "id":
+			out.Values[i] = ec._BackupFileState_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "state":
+			out.Values[i] = ec._BackupFileState_state(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var backupJournalImplementors = []string{"BackupJournal"}
+
+func (ec *executionContext) _BackupJournal(ctx context.Context, sel ast.SelectionSet, obj *model.BackupJournal) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, backupJournalImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("BackupJournal")
+		case "owner":
+			out.Values[i] = ec._BackupJournal_owner(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "serverId":
+			out.Values[i] = ec._BackupJournal_serverId(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "connectedAt":
+			out.Values[i] = ec._BackupJournal_connectedAt(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -12402,6 +13760,34 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "connectJournal":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_connectJournal(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "disconnectJournal":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_disconnectJournal(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "pauseBackup":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_pauseBackup(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "backUpFiles":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_backUpFiles(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "createGroup":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_createGroup(ctx, field)
@@ -13097,6 +14483,50 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 					}
 				}()
 				res = ec._Query_appRelease(ctx, field)
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "backup":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_backup(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "backupStates":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_backupStates(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
 				return res
 			}
 
@@ -14161,6 +15591,101 @@ func (ec *executionContext) ___Type(ctx context.Context, sel ast.SelectionSet, o
 
 // region    ***************************** type.gotpl *****************************
 
+func (ec *executionContext) marshalNBackup2githubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackup(ctx context.Context, sel ast.SelectionSet, v model.Backup) graphql.Marshaler {
+	return ec._Backup(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNBackup2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackup(ctx context.Context, sel ast.SelectionSet, v *model.Backup) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._Backup(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalNBackupFileInput2ᚕᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupFileInputᚄ(ctx context.Context, v any) ([]*model.BackupFileInput, error) {
+	var vSlice []any
+	vSlice = graphql.CoerceList(v)
+	var err error
+	res := make([]*model.BackupFileInput, len(vSlice))
+	for i := range vSlice {
+		ctx := graphql.WithPathContext(ctx, graphql.NewPathWithIndex(i))
+		res[i], err = ec.unmarshalNBackupFileInput2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupFileInput(ctx, vSlice[i])
+		if err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
+}
+
+func (ec *executionContext) unmarshalNBackupFileInput2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupFileInput(ctx context.Context, v any) (*model.BackupFileInput, error) {
+	res, err := ec.unmarshalInputBackupFileInput(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNBackupFileState2ᚕᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupFileStateᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.BackupFileState) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNBackupFileState2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupFileState(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNBackupFileState2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupFileState(ctx context.Context, sel ast.SelectionSet, v *model.BackupFileState) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._BackupFileState(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalNBackupKind2githubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupKind(ctx context.Context, v any) (model.BackupKind, error) {
+	var res model.BackupKind
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNBackupKind2githubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupKind(ctx context.Context, sel ast.SelectionSet, v model.BackupKind) graphql.Marshaler {
+	return v
+}
+
+func (ec *executionContext) unmarshalNBackupMessageInput2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupMessageInput(ctx context.Context, v any) (*model.BackupMessageInput, error) {
+	res, err := ec.unmarshalInputBackupMessageInput(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) unmarshalNBackupPart2githubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupPart(ctx context.Context, v any) (model.BackupPart, error) {
+	var res model.BackupPart
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNBackupPart2githubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupPart(ctx context.Context, sel ast.SelectionSet, v model.BackupPart) graphql.Marshaler {
+	return v
+}
+
+func (ec *executionContext) unmarshalNBackupState2githubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupState(ctx context.Context, v any) (model.BackupState, error) {
+	var res model.BackupState
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNBackupState2githubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupState(ctx context.Context, sel ast.SelectionSet, v model.BackupState) graphql.Marshaler {
+	return v
+}
+
 func (ec *executionContext) unmarshalNBoolean2bool(ctx context.Context, v any) (bool, error) {
 	res, err := graphql.UnmarshalBoolean(v)
 	return res, graphql.ErrorOnPath(ctx, err)
@@ -14996,6 +16521,37 @@ func (ec *executionContext) marshalOAppRelease2ᚖgithubᚗcomᚋchencohensoluti
 		return graphql.Null
 	}
 	return ec._AppRelease(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalOBackupJournal2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupJournal(ctx context.Context, sel ast.SelectionSet, v *model.BackupJournal) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return ec._BackupJournal(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalOBackupOriginalInput2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupOriginalInput(ctx context.Context, v any) (*model.BackupOriginalInput, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := ec.unmarshalInputBackupOriginalInput(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) unmarshalOBackupProblem2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupProblem(ctx context.Context, v any) (*model.BackupProblem, error) {
+	if v == nil {
+		return nil, nil
+	}
+	var res = new(model.BackupProblem)
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalOBackupProblem2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐBackupProblem(ctx context.Context, sel ast.SelectionSet, v *model.BackupProblem) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return v
 }
 
 func (ec *executionContext) unmarshalOBoolean2bool(ctx context.Context, v any) (bool, error) {

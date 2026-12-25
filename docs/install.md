@@ -42,7 +42,7 @@ The server writes `admin.token` at every start, `ptt.db` (prekeys and the messag
   QR code check the key, not the names, so they still connect. `--reissue-server-cert` makes it again (the old files
   are kept as `.bak`), with a **new key**, which changes the server's id: phones must enroll again.
 - `--move-from <old folder>` copies `config.json`, the certificates, `users.json`, `devices.json`,
-  `devices.revoked.json`, `pairs.json` and `ptt.db` from a server moved from another PC (stop it first); the old
+  `devices.revoked.json`, `pairs.json`, `journals.json` and `ptt.db` from a server moved from another PC (stop it first); the old
   folder is only read, and `admin.token` isn't copied.
 
 ## A second server for testing

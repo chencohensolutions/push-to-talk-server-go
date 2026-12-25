@@ -29,6 +29,8 @@ The docs describe what is built, and must be kept in step with the code in the s
   `setPresenceVisible`), saving battery (`SavingBattery`, `Savers`, `Send.wake_saving`), talk (floor control, `TalkStart`/`TalkState`/`ClipSegment`), live talk (`talkToken`, `/rtc`, rooms), calls (`callToken`), saved calls (`callRecording`, the recorder), blobs (`/blob/<id>`: clips,
   voice messages, attachments), the queue in `ptt.db`, arrival watches ("Tell me when" › It arrives: `watchArrival`,
   the `ARRIVED` envelope), linking (PROVISIONING) and what revocation does to a socket.
+- [docs/backup.md](docs/backup.md): a user's account kept in their own Journal server (package `backup`): connecting
+  (`connectJournal`, `journals.json`), the keys phones send (`backUpFiles`), opening files and handing them over.
 - [docs/install.md](docs/install.md): `ptt-server setup`, app updates (`app_releases`, `appRelease`, the `app_update` push), LiveKit (`livekit`, its files, the program), the `fcm` setting and its service-account key, the Windows
   service, ports, versions, and what Journal has that this server intentionally leaves out (media, search, faces,
   copies, peers and swaps, indexes, ONNX, vips, jxl, bundle downloads, installer, releases, self-update).
@@ -84,7 +86,7 @@ bin/protoc --plugin=protoc-gen-go=bin/protoc-gen-go --go_out=. \
 
 - The admin commands read `config.json` and `admin.token` in the current folder (or beside the program), so run them
   from the server folder.
-- `config.json`, `certs/`, `users.json`, `devices.json`, `devices.revoked.json`, `pairs.json`, `groups.json`, `blobs/`, `livekit.yaml`, `livekit.keys`, `invites.json`, `app-release.json`, `addresses.json`,
+- `config.json`, `certs/`, `users.json`, `devices.json`, `devices.revoked.json`, `pairs.json`, `groups.json`, `blobs/`, `livekit.yaml`, `livekit.keys`, `invites.json`, `journals.json`, `app-release.json`, `addresses.json`,
   `ptt.db`, `admin.token`, `gmail-client.json`, `gmail.token` and the FCM service-account key (`*-firebase-adminsdk-*.json`) are gitignored local state.
   `config.example.json` shows the shape. A second server for testing runs from its own folder with its own `port`
   and `admin_addr`, and `"port_mapping": false` so it leaves the router to the real one (docs/install.md).
@@ -149,6 +151,8 @@ fields); introspection is blocked too. Resolvers get the user with `auth.FromCon
 - `push`: FCM's HTTP v1 API (`fcm.go`: the service account, the RS256 JWT sign-in, standard library only) and the
   `Pusher` (`Where` in every push, `Moved`; the kinds, priorities and TTLs, the per-device debounce, retries, dropping gone tokens).
 - `proto`: `ptt.proto` and its generated Go code in `proto/pttv1` (google.golang.org/protobuf).
+- `backup`: hands users' pictures, videos and voice messages to the Journals they connected (`Service.Run`), opening each
+  with the key its phone sent (docs/backup.md).
 - `apprelease`: follows the app's GitHub releases hourly (`app_releases`, `app-release.json`), answers `appRelease`
   and has the `Pusher` send `app_update` to every phone for a new one (or on `ptt-server app-update --push`) (docs/install.md, "App updates"); `TestBuilds` follows main's
   debug-latest and pushes only the test-build phones (`registerPush`'s `testBuild`; "Test builds").
@@ -163,7 +167,8 @@ fields); introspection is blocked too. Resolvers get the user with `auth.FromCon
   and `pair` (the QR code flow); `serve_push_test.go` adds `fakeFCM` (Google's token endpoint and FCM, checking the
   JWT) and `newPushEnv`.
 - The server never holds plaintext or a private key: what a device sends is ciphertext, and keys are public halves
-  checked for size only. Anything new that routes must go through `relay.Relay.Send`'s rules.
+  checked for size only. The one exception is a file's own key from a user who connected a Journal (docs/backup.md): kept
+  only until the Journal has the file, and the opened file is never written to disk or logged. Anything new that routes must go through `relay.Relay.Send`'s rules.
 - Every security property Journal has stays: rate limits, hashed codes, deny by default, `enrolled_only`, the revoked
   file, loopback-only admin, request size limits. A new root field needs a certificate unless it is deliberately
   `@public`.
