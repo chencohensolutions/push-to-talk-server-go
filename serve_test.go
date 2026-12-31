@@ -91,6 +91,7 @@ func newTestEnv(t *testing.T, configure ...func(*auth.AppConfig)) *testEnv {
 		JournalsFile:   filepath.Join(dir, "journals.json"),
 		InvitesFile:    filepath.Join(dir, "invites.json"),
 		AppReleaseFile: filepath.Join(dir, "app-release.json"),
+		RoadsDir:       filepath.Join(dir, "roads"),
 		AddressesFile:  filepath.Join(dir, "addresses.json"),
 		DatabaseFile:   filepath.Join(dir, "ptt.db"),
 		EnrolledOnly:   true,
