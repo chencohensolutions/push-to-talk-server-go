@@ -310,6 +310,11 @@ pushes a release again.
 | `app_releases` | `chencohensolutions/push-to-talk-kmp` | The GitHub repository (owner/name) the app is released from; `"none"` turns the watch off (no `app_update`, `appRelease` null). |
 | `app_release_file` | `app-release.json` | The latest release seen. |
 
+## Road data
+
+The server keeps the roads the phones plan their ways to a meeting point with, some hundreds of megabytes in `roads/`,
+fetched from this repository's releases by itself ([roads.md](roads.md); `road_data` in config.json, `"none"` for off).
+
 ## What is not here from Journal
 
 journal-server-go has much this server intentionally leaves out: media storage, uploads and previews, search, faces,

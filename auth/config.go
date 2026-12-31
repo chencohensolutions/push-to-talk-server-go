@@ -99,6 +99,11 @@ type AppConfig struct {
 	AppReleases string `json:"app_releases,omitempty"`
 	// The latest app release seen (default app-release.json).
 	AppReleaseFile string `json:"app_release_file,omitempty"`
+	// The GitHub repository (owner/name) whose "roads-*" releases are the road data the phones plan their ways to a
+	// meeting point with (docs/roads.md). Default chencohensolutions/push-to-talk-server-go; "none" turns it off.
+	RoadData string `json:"road_data,omitempty"`
+	// The folder it is kept in (default roads).
+	RoadsDir string `json:"roads_dir,omitempty"`
 	// Where the server was last seen to be (default addresses.json), so a move while it was off is pushed to the
 	// phones when it starts.
 	AddressesFile string `json:"addresses_file,omitempty"`
@@ -190,6 +195,8 @@ const (
 	DefaultAdminAddr      = "127.0.0.1:8082"
 	DefaultAppReleases    = "chencohensolutions/push-to-talk-kmp"
 	DefaultAppReleaseFile = "app-release.json"
+	DefaultRoadData       = "chencohensolutions/push-to-talk-server-go"
+	DefaultRoadsDir       = "roads"
 	DefaultAddressesFile  = "addresses.json"
 	DefaultAdminTokenFile = "admin.token"
 )
@@ -202,6 +209,9 @@ func (c AppConfig) InvitesOn() bool { return c.Invites == nil || *c.Invites }
 
 // AppReleasesOn says whether the server follows the app's releases: on unless app_releases is "none".
 func (c AppConfig) AppReleasesOn() bool { return c.AppReleases != "none" }
+
+// RoadDataOn says whether the server keeps road data for the phones: on unless road_data is "none".
+func (c AppConfig) RoadDataOn() bool { return c.RoadData != "none" }
 
 // PushOn says whether config.json names an FCM service account.
 func (c AppConfig) PushOn() bool { return c.FCM != nil && c.FCM.ServiceAccountFile != "" }
@@ -332,6 +342,12 @@ func (c AppConfig) WithDefaults() AppConfig {
 	}
 	if c.AppReleaseFile == "" {
 		c.AppReleaseFile = DefaultAppReleaseFile
+	}
+	if c.RoadData == "" {
+		c.RoadData = DefaultRoadData
+	}
+	if c.RoadsDir == "" {
+		c.RoadsDir = DefaultRoadsDir
 	}
 	if c.AddressesFile == "" {
 		c.AddressesFile = DefaultAddressesFile

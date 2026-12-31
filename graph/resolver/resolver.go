@@ -15,6 +15,7 @@ import (
 	"github.com/chencohensolutions/push-to-talk-server-go/livekit"
 	"github.com/chencohensolutions/push-to-talk-server-go/recorder"
 	"github.com/chencohensolutions/push-to-talk-server-go/relay"
+	"github.com/chencohensolutions/push-to-talk-server-go/roads"
 )
 
 // This file will not be regenerated automatically.
@@ -39,6 +40,8 @@ type Resolver struct {
 	TalkBuffers *recorder.TalkBuffers
 	// Follows the app's releases (appRelease); nil when config.json turns it off.
 	AppReleases *apprelease.Watcher
+	// Keeps the road data (roadData); nil when config.json turns it off.
+	Roads *roads.Keeper
 	// Hands users' files to the Journals they connected (backup.graphql).
 	Backups *backup.Service
 	// Who may make enrollment links for other users (config.json "admins"; createEnrollmentLink, Me.admin).

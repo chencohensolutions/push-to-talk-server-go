@@ -59,3 +59,5 @@ livekit.keys
 livekit.yaml
 app-release.json
 addresses.json
+/roads/*
+!/roads/*.go

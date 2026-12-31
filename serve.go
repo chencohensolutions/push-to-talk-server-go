@@ -39,6 +39,7 @@ import (
 	"github.com/chencohensolutions/push-to-talk-server-go/push"
 	"github.com/chencohensolutions/push-to-talk-server-go/recorder"
 	"github.com/chencohensolutions/push-to-talk-server-go/relay"
+	"github.com/chencohensolutions/push-to-talk-server-go/roads"
 	"github.com/chencohensolutions/push-to-talk-server-go/store"
 	"github.com/chencohensolutions/push-to-talk-server-go/version"
 	"github.com/vektah/gqlparser/v2/ast"
@@ -77,6 +78,8 @@ type server struct {
 	appReleases *apprelease.Watcher
 	// Follows main's test build (debug-latest) and pushes app_update when it changes; nil with appReleases.
 	testBuilds *apprelease.TestBuilds
+	// Keeps the road data for the phones (roadData, /roads/); nil when road_data is "none".
+	roads *roads.Keeper
 	// Sends the enrollment links (config.json "gmail"); nil when the server sends no mail or can't.
 	mail mail.Sender
 	// Hands users' files to the Journals they connected (docs/backup.md).
@@ -164,6 +167,10 @@ func serve(ctx context.Context, config auth.AppConfig, stopped func()) {
 		go s.appReleases.Run(running)
 		log.Printf("Test builds: debug-latest followed every %v; phones are pushed app_update for a new one", apprelease.TestBuildEvery)
 		go s.testBuilds.Run(running)
+	}
+	if s.roads != nil {
+		log.Printf("Road data: followed hourly at github.com/%s, kept in %s", config.RoadData, config.RoadsDir)
+		go s.roads.Run(running)
 	}
 	if binary := liveKitBinary(config); binary != "" {
 		s.liveRestart = make(chan struct{}, 1)
@@ -319,6 +326,11 @@ func openServer(config auth.AppConfig) (*server, error) {
 		}
 		s.testBuilds = &apprelease.TestBuilds{Repo: config.AppReleases, Announce: func(string) int { return pusher.TestBuild() }}
 	}
+	if config.RoadDataOn() {
+		if s.roads, err = roads.Open(config.RoadData, config.RoadsDir); err != nil {
+			return nil, fmt.Errorf("failed to open the road data: %w", err)
+		}
+	}
 	if config.MailOn() {
 		gmail, err := mail.NewGmail(*config.Gmail)
 		if err != nil {
@@ -411,6 +423,10 @@ func (s *server) newMux() *http.ServeMux {
 	// The WebSocket for envelopes (docs/messaging.md): only enrolled devices, and no deadline, since it stays open.
 	mux.Handle("/ws", identify(s.config, s.users, s.enrollment.Registry, false, s.relay))
 	mux.Handle("/blob/", identify(s.config, s.users, s.enrollment.Registry, false, http.HandlerFunc(s.relay.ServeBlob)))
+	if s.roads != nil {
+		// Public data, but this server's to give: enrolled devices only, as everything else.
+		mux.Handle("/roads/", identify(s.config, s.users, s.enrollment.Registry, false, s.enrolledOnly(s.roads)))
+	}
 	if s.rtc != nil {
 		// LiveKit's signalling, for enrolled devices only; the room token says which room.
 		rtc := identify(s.config, s.users, s.enrollment.Registry, false, s.rtc)
@@ -420,10 +436,23 @@ func (s *server) newMux() *http.ServeMux {
 	return mux
 }
 
+// enrolledOnly lets only a device of the registry through (identify also lets in a certificate made by hand, on a
+// server without "enrolled_only").
+func (s *server) enrolledOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if device, _ := s.enrollment.Registry.Find(auth.SerialFromContext(r.Context())); device.DeviceNumber == 0 {
+			http.Error(w, "only an enrolled device", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (s *server) newGraphQLServer() *handler.Server {
 	srv := handler.New(generated.NewExecutableSchema(generated.Config{
 		Resolvers: &resolver.Resolver{Enrollment: s.enrollment, Users: s.users, Relay: s.relay, Invites: s.invites, Now: time.Now, LiveKeys: s.liveKeys, Recorder: s.recorder, TalkBuffers: s.talkBuffers,
 			AppReleases: s.appReleases,
+			Roads:       s.roads,
 			Backups:     s.backup,
 			DeleteUser:  s.deleteUser,
 			IsAdmin:     s.config.IsAdmin,
