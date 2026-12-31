@@ -297,6 +297,7 @@ type ComplexityRoot struct {
 		PrekeyBundles     func(childComplexity int, user string, routingToken *string) int
 		PrekeyCount       func(childComplexity int) int
 		Presence          func(childComplexity int, users []string) int
+		RoadData          func(childComplexity int) int
 		ServerInfo        func(childComplexity int) int
 		UserByEmail       func(childComplexity int, email string) int
 	}
@@ -310,6 +311,12 @@ type ComplexityRoot struct {
 		RecordingStartedAt func(childComplexity int) int
 		Size               func(childComplexity int) int
 		StartedAt          func(childComplexity int) int
+	}
+
+	RoadData struct {
+		Sha256  func(childComplexity int) int
+		Size    func(childComplexity int) int
+		Version func(childComplexity int) int
 	}
 
 	ServerDiscovery struct {
@@ -424,6 +431,7 @@ type QueryResolver interface {
 	Blocked(ctx context.Context) ([]string, error)
 	Devices(ctx context.Context) ([]*model.OwnDevice, error)
 	Presence(ctx context.Context, users []string) ([]*model.Presence, error)
+	RoadData(ctx context.Context) (*model.RoadData, error)
 	MyFiles(ctx context.Context) ([]*model.StoredFile, error)
 	CallRecording(ctx context.Context, call string, peer *string, group *string) (*model.CallRecording, error)
 }
@@ -1708,6 +1716,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.Presence(childComplexity, args["users"].([]string)), true
+	case "Query.roadData":
+		if e.ComplexityRoot.Query.RoadData == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Query.RoadData(childComplexity), true
 	case "Query.serverInfo":
 		if e.ComplexityRoot.Query.ServerInfo == nil {
 			break
@@ -1774,6 +1788,25 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.RecordedTrack.StartedAt(childComplexity), true
+
+	case "RoadData.sha256":
+		if e.ComplexityRoot.RoadData.Sha256 == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RoadData.Sha256(childComplexity), true
+	case "RoadData.size":
+		if e.ComplexityRoot.RoadData.Size == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RoadData.Size(childComplexity), true
+	case "RoadData.version":
+		if e.ComplexityRoot.RoadData.Version == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RoadData.Version(childComplexity), true
 
 	case "ServerDiscovery.addresses":
 		if e.ComplexityRoot.ServerDiscovery.Addresses == nil {
@@ -2816,6 +2849,28 @@ enum Hear {
   IN_CALL
 }
 `, BuiltIn: false},
+	{Name: "../schema/roads.graphql", Input: `# --- Road data ------------------------------------------------------------------------------------------------------
+# See docs/roads.md. The roads each phone plans its way to a meeting point with, on the phone itself: the server hands
+# out the same public file to everyone and never learns where anyone is.
+
+extend type Query {
+  """
+  The road data the server has now, or null when it has none (yet) or doesn't follow it (road_data "none"). A phone
+  downloads it from /roads/<version> (its certificate required; Range goes on with a cut download) only when it is
+  needed, uses it only when its SHA-256 is sha256, and replaces it when version is another one.
+  """
+  roadData: RoadData
+}
+
+type RoadData {
+  "Letters, digits, dots and dashes: 2027-01-02.7."
+  version: String!
+  "The file's size in bytes."
+  size: Int!
+  "The file's SHA-256, lowercase hex."
+  sha256: String!
+}
+`, BuiltIn: false},
 	{Name: "../schema/schema.graphql", Input: `# --- Authentication -----------------------------------------------------------
 # Every root field requires a client certificate unless it is marked @public (auth/access.go: deny by default).
 # See docs/authentication.md.
@@ -3493,6 +3548,18 @@ func (ec *executionContext) childFields_RecordedTrack(ctx context.Context, field
 		return ec.fieldContext_RecordedTrack_complete(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type RecordedTrack", field.Name)
+}
+
+func (ec *executionContext) childFields_RoadData(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "version":
+		return ec.fieldContext_RoadData_version(ctx, field)
+	case "size":
+		return ec.fieldContext_RoadData_size(ctx, field)
+	case "sha256":
+		return ec.fieldContext_RoadData_sha256(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type RoadData", field.Name)
 }
 
 func (ec *executionContext) childFields_ServerDiscovery(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -9664,6 +9731,38 @@ func (ec *executionContext) fieldContext_Query_presence(ctx context.Context, fie
 	return fc, nil
 }
 
+func (ec *executionContext) _Query_roadData(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_roadData(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Query().RoadData(ctx)
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *model.RoadData) graphql.Marshaler {
+			return ec.marshalORoadData2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐRoadData(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_Query_roadData(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_RoadData(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Query_myFiles(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -9998,6 +10097,75 @@ func (ec *executionContext) _RecordedTrack_complete(ctx context.Context, field g
 }
 func (ec *executionContext) fieldContext_RecordedTrack_complete(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("RecordedTrack", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _RoadData_version(ctx context.Context, field graphql.CollectedField, obj *model.RoadData) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_RoadData_version(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Version, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_RoadData_version(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("RoadData", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _RoadData_size(ctx context.Context, field graphql.CollectedField, obj *model.RoadData) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_RoadData_size(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Size, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_RoadData_size(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("RoadData", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _RoadData_sha256(ctx context.Context, field graphql.CollectedField, obj *model.RoadData) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_RoadData_sha256(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Sha256, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_RoadData_sha256(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("RoadData", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
 func (ec *executionContext) _ServerDiscovery_fingerprint(ctx context.Context, field graphql.CollectedField, obj *model.ServerDiscovery) (ret graphql.Marshaler) {
@@ -14753,6 +14921,25 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 			}
 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "roadData":
+			field := field
+
+			innerFunc := func(ctx context.Context, _ *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_roadData(ctx, field)
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
 		case "myFiles":
 			field := field
 
@@ -14876,6 +15063,55 @@ func (ec *executionContext) _RecordedTrack(ctx context.Context, sel ast.Selectio
 			}
 		case "complete":
 			out.Values[i] = ec._RecordedTrack_complete(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var roadDataImplementors = []string{"RoadData"}
+
+func (ec *executionContext) _RoadData(ctx context.Context, sel ast.SelectionSet, obj *model.RoadData) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, roadDataImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("RoadData")
+		case "version":
+			out.Values[i] = ec._RoadData_version(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "size":
+			out.Values[i] = ec._RoadData_size(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "sha256":
+			out.Values[i] = ec._RoadData_sha256(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -16673,6 +16909,13 @@ func (ec *executionContext) unmarshalOPrekeyInput2ᚕᚖgithubᚗcomᚋchencohen
 		}
 	}
 	return res, nil
+}
+
+func (ec *executionContext) marshalORoadData2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐRoadData(ctx context.Context, sel ast.SelectionSet, v *model.RoadData) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return ec._RoadData(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalOServerDiscovery2ᚖgithubᚗcomᚋchencohensolutionsᚋpushᚑtoᚑtalkᚑserverᚑgoᚋgraphᚋmodelᚐServerDiscovery(ctx context.Context, sel ast.SelectionSet, v *model.ServerDiscovery) graphql.Marshaler {

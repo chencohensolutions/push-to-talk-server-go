@@ -1,0 +1,81 @@
+# Makes the road data the phones plan their ways to a meeting point with (docs/roads.md; hen, 2026-12-31: the routes
+# are worked out on each phone, which downloads the roads once from this server). Once a month, and by hand (Actions >
+# Road data > Run workflow): OpenStreetMap's roads of Israel and Palestine, from Geofabrik's extract, made into
+# Valhalla's tiles by Valhalla's own image, tried with one walk and two drives, and published as a release "roads-<version>" of this
+# repository, which every ptt-server follows (package roads). It runs on GitHub's machines, never on the server PC.
+# (GitHub stops a public repository's schedules after 60 days without a commit; running it by hand turns it on again.)
+name: Road data
+
+on:
+  schedule:
+    - cron: "17 3 2 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: roads
+  cancel-in-progress: false
+
+env:
+  # The Valhalla that valhalla-mobile (the app's gradle/libs.versions.toml) has inside: raise both together. The digest
+  # is the tag's, so a tag that is moved changes nothing here.
+  VALHALLA: ghcr.io/valhalla/valhalla:3.9.2@sha256:1c68a8c0f870a018b3b04dddee4b21ef2f41d24bbda68fa7b48e2bee053d5eef
+  GEOFABRIK: https://download.geofabrik.de/asia
+  EXTRACT: israel-and-palestine-latest.osm.pbf
+
+jobs:
+  roads:
+    if: github.repository == 'chencohensolutions/push-to-talk-server-go' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Download OpenStreetMap's extract
+        run: |
+          mkdir -p work/tiles && cd work
+          curl -fsSL --retry 5 -O "$GEOFABRIK/$EXTRACT" -O "$GEOFABRIK/$EXTRACT.md5"
+          md5sum -c "$EXTRACT.md5"
+          ls -l
+
+      - name: Build the tiles
+        run: |
+          valhalla() { docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/work:/data" -w /data "$VALHALLA" "$@"; }
+          valhalla valhalla_build_config --mjolnir-tile-dir /data/tiles --mjolnir-tile-extract /data/roads.tar \
+            --mjolnir-admin /data/admin.sqlite > work/valhalla.json
+          valhalla valhalla_build_admins -c valhalla.json "$EXTRACT"
+          valhalla valhalla_build_tiles -c valhalla.json "$EXTRACT"
+          valhalla valhalla_build_extract -c valhalla.json -v --overwrite
+          ls -l work/roads.tar
+
+      # Asked of the tar alone, as a phone does.
+      - name: Try it
+        run: |
+          rm -rf work/tiles
+          way() {
+            docker run --rm -v "$PWD/work:/data" -w /data "$VALHALLA" valhalla_service valhalla.json route \
+              "{\"locations\":[{\"lat\":$2,\"lon\":$3},{\"lat\":$4,\"lon\":$5}],\"costing\":\"$1\",\"units\":\"kilometers\",\"directions_type\":\"none\"}" \
+              | grep '^{' | jq -e '.trip.status == 0 and .trip.summary.time > 60 and .trip.summary.length > 0.5'
+          }
+          way pedestrian 32.0805 34.7805 32.0733 34.7925   # in Tel Aviv
+          way auto 32.0853 34.7818 31.7780 35.2354         # Tel Aviv to Jerusalem
+          way auto 31.9038 35.2034 32.2211 35.2544         # Ramallah to Nablus
+
+      - name: Publish it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version="$(date -u +%Y-%m-%d).${{ github.run_number }}"
+          cd work
+          mv roads.tar "roads-$version.tar"
+          sha256sum "roads-$version.tar" > SHA256SUMS
+          cat SHA256SUMS
+          # (gh keeps the release a draft until its files are up, so a server never sees half of it.)
+          gh release create "roads-$version" "roads-$version.tar" SHA256SUMS --target "$GITHUB_SHA" --latest=false \
+            --title "Road data $version" \
+            --notes "The roads of Israel and Palestine for Talk's meeting point, as Valhalla tiles (${VALHALLA%@*}). © OpenStreetMap contributors, under the Open Database License (openstreetmap.org/copyright); extract by Geofabrik."
+          # The three newest stay.
+          gh release list --limit 100 --json tagName,createdAt \
+            --jq '[.[] | select(.tagName | startswith("roads-"))] | sort_by(.createdAt) | reverse | .[3:][].tagName' |
+            while read -r old; do gh release delete "$old" --cleanup-tag --yes; done

@@ -425,6 +425,15 @@ type RecordedTrack struct {
 	Complete bool `json:"complete"`
 }
 
+type RoadData struct {
+	// Letters, digits, dots and dashes: 2027-01-02.7.
+	Version string `json:"version"`
+	// The file's size in bytes.
+	Size int `json:"size"`
+	// The file's SHA-256, lowercase hex.
+	Sha256 string `json:"sha256"`
+}
+
 // Who this server is and where it is now. An app pins the fingerprint (checking the server's key instead of the host
 // name, so any address works), keeps the addresses to try when the one it uses stops answering, and looks the server up
 // in the BitTorrent DHT under key when none answers. The DHT record is a BEP 44 mutable item under key with salt

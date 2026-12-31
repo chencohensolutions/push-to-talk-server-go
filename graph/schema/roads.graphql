@@ -1,0 +1,21 @@
+# --- Road data ------------------------------------------------------------------------------------------------------
+# See docs/roads.md. The roads each phone plans its way to a meeting point with, on the phone itself: the server hands
+# out the same public file to everyone and never learns where anyone is.
+
+extend type Query {
+  """
+  The road data the server has now, or null when it has none (yet) or doesn't follow it (road_data "none"). A phone
+  downloads it from /roads/<version> (its certificate required; Range goes on with a cut download) only when it is
+  needed, uses it only when its SHA-256 is sha256, and replaces it when version is another one.
+  """
+  roadData: RoadData
+}
+
+type RoadData {
+  "Letters, digits, dots and dashes: 2027-01-02.7."
+  version: String!
+  "The file's size in bytes."
+  size: Int!
+  "The file's SHA-256, lowercase hex."
+  sha256: String!
+}

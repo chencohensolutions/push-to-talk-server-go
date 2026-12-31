@@ -31,6 +31,8 @@ The docs describe what is built, and must be kept in step with the code in the s
   the `ARRIVED` envelope), linking (PROVISIONING) and what revocation does to a socket.
 - [docs/backup.md](docs/backup.md): a user's account kept in their own Journal server (package `backup`): connecting
   (`connectJournal`, `journals.json`), the keys phones send (`backUpFiles`), opening files and handing them over.
+- [docs/roads.md](docs/roads.md): the road data the phones plan their ways to a meeting point with (package `roads`, `roadData`,
+  `/roads/<version>`, `road_data`), and the workflow that makes it (`.github/workflows/roads.yml`).
 - [docs/install.md](docs/install.md): `ptt-server setup`, app updates (`app_releases`, `appRelease`, the `app_update` push), LiveKit (`livekit`, its files, the program), the `fcm` setting and its service-account key, the Windows
   service, ports, versions, and what Journal has that this server intentionally leaves out (media, search, faces,
   copies, peers and swaps, indexes, ONNX, vips, jxl, bundle downloads, installer, releases, self-update).
@@ -86,7 +88,7 @@ bin/protoc --plugin=protoc-gen-go=bin/protoc-gen-go --go_out=. \
 
 - The admin commands read `config.json` and `admin.token` in the current folder (or beside the program), so run them
   from the server folder.
-- `config.json`, `certs/`, `users.json`, `devices.json`, `devices.revoked.json`, `pairs.json`, `groups.json`, `blobs/`, `livekit.yaml`, `livekit.keys`, `invites.json`, `journals.json`, `app-release.json`, `addresses.json`,
+- `config.json`, `certs/`, `users.json`, `devices.json`, `devices.revoked.json`, `pairs.json`, `groups.json`, `blobs/`, `livekit.yaml`, `livekit.keys`, `roads/`, `invites.json`, `journals.json`, `app-release.json`, `addresses.json`,
   `ptt.db`, `admin.token`, `gmail-client.json`, `gmail.token` and the FCM service-account key (`*-firebase-adminsdk-*.json`) are gitignored local state.
   `config.example.json` shows the shape. A second server for testing runs from its own folder with its own `port`
   and `admin_addr`, and `"port_mapping": false` so it leaves the router to the real one (docs/install.md).
@@ -101,7 +103,7 @@ bin/protoc --plugin=protoc-gen-go=bin/protoc-gen-go --go_out=. \
 and dispatches: no args serves, `setup` and `service` run before there is a config, `id` / `discovery` work from the
 config alone, the rest (`admincli.go`) are GraphQL clients of the running server's admin API. `serve.go` is startup,
 the `server` struct (config, users, enrollment, pairs, database, relay, discovery) and the routing table (`newMux`:
-`/query`, `/ws`, `/blob/`, `/rtc`); `middleware.go` has `identify`, `limitBody`, deadlines and the quiet connection log;
+`/query`, `/ws`, `/blob/`, `/roads/`, `/rtc`); `middleware.go` has `identify`, `limitBody`, deadlines and the quiet connection log;
 `relaylistener.go` sorts the port's connections (TLS to the server, STUN to LiveKit's relay, anything else closed) and
 `rtc.go` passes `/rtc`, naming the relay at the address the phone used (docs/install.md, "LiveKit"). The public schema (`graph/schema/*.graphql`, generated into
 `graph/generated` and `graph/model`, resolvers in `graph/resolver/`) is on `:56400` with mTLS. The admin schema
@@ -156,6 +158,8 @@ fields); introspection is blocked too. Resolvers get the user with `auth.FromCon
 - `apprelease`: follows the app's GitHub releases hourly (`app_releases`, `app-release.json`), answers `appRelease`
   and has the `Pusher` send `app_update` to every phone for a new one (or on `ptt-server app-update --push`) (docs/install.md, "App updates"); `TestBuilds` follows main's
   debug-latest and pushes only the test-build phones (`registerPush`'s `testBuild`; "Test builds").
+- `roads`: follows this repository's `roads-*` releases hourly and keeps the newest road data in `roads/` for the enrolled
+  phones (`roadData`, `/roads/<version>`; docs/roads.md). Public data: the server never learns a place.
 - `version`: `version/VERSION`.
 
 ## Conventions
